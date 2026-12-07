@@ -86,3 +86,23 @@ npx expo start --dev-client
 ```
 
 > Usage perso et entre potes : la recuperation des flux YouTube va a l'encontre de leurs conditions d'utilisation.
+
+## Brique 6 : fiabilite et potes
+
+- **Watchdog** (`sound/watchdog.py`, service `watchdog` du Pi, meme image que `sound`) : toutes les 15 min,
+  musike cherche un titre et en sert 256 Ko ; l'adresse publique et le cerveau doivent repondre. Si la musique ne
+  sort plus : nouvel essai 1 min apres, puis mise a jour de yt-dlp par musike (`POST /api/system/ytdlp`, stable puis
+  nightly), puis alerte. Une alerte par panne, une au retour ; yt-dlp mis a jour d'avance une fois par jour.
+  Alertes : `ALERT_URL` dans `infra/pi/.env` (sujet ntfy `https://ntfy.sh/<sujet>` ou webhook Discord). S'abonner :
+  app ntfy -> « + » -> le sujet (il est dans le `.env` du Pi : `grep ALERT_URL ~/hugzik/infra/pi/.env`).
+- **Jetons perso pour la musique** : musike accepte, en plus de `MUSIKE_TOKEN`, tout jeton que le cerveau reconnait
+  (`MUSIKE_AUTH_URL` = `/brain/me`, reponse gardee 10 min). L'app des potes n'embarque donc aucun jeton maitre :
+  elle ecoute avec le jeton de l'invitation. Supprimer un compte coupe la musique en 10 min au plus.
+- **Fil des potes** : `GET /brain/friends/feed` (decouvertes de la semaine, titres en boucle, likes, albums notes ;
+  jamais les siens), ecran `native/src/app/friends.tsx` (icone deux personnes sur l'accueil).
+- **Distribuer l'app** (profil `preview` d'`eas.json` : URL publique, aucun jeton, APK pour Android) :
+  1. iPhone des potes : `npx eas-cli@latest device:create` (dans `native/`) -> lien a leur envoyer, ils installent
+     le profil qui donne l'UDID ; puis `npx eas-cli@latest build --platform ios --profile preview`
+     (refaire le build apres chaque nouvel iPhone enregistre).
+  2. Android : `npx eas-cli@latest build --platform android --profile preview` -> lien de l'APK.
+  3. Chaque pote : `.\scripts\invite.ps1 <nom>` puis il ouvre le lien d'invitation sur son telephone.

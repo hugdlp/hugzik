@@ -5,7 +5,18 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { Colors, Radius } from '@/constants/theme';
 import { artistLine, cover, type AlbumCard, type Track } from '@/lib/api';
 
-export function TrackCard({ track, onPress, active }: { track: Track; onPress: () => void; active?: boolean }) {
+export function TrackCard({
+  track,
+  onPress,
+  active,
+  caption,
+}: {
+  track: Track;
+  onPress: () => void;
+  active?: boolean;
+  /** ligne en plus sous l'artiste (« liké par Julie ») */
+  caption?: string;
+}) {
   return (
     <Pressable onPress={onPress} style={styles.card}>
       <Image source={cover(track)} style={styles.square} contentFit="cover" transition={150} />
@@ -15,6 +26,11 @@ export function TrackCard({ track, onPress, active }: { track: Track; onPress: (
       <Text numberOfLines={1} style={styles.subtitle}>
         {artistLine(track)}
       </Text>
+      {caption ? (
+        <Text numberOfLines={1} style={styles.caption}>
+          {caption}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }
@@ -74,6 +90,7 @@ const styles = StyleSheet.create({
   title: { color: Colors.text, fontSize: 14, fontWeight: '600', marginTop: 8 },
   active: { color: Colors.accent },
   subtitle: { color: Colors.textSecondary, fontSize: 12, marginTop: 2 },
+  caption: { color: Colors.accent, fontSize: 12, fontWeight: '600', marginTop: 2 },
   bubble: { width: ROUND, alignItems: 'center' },
   round: {
     width: ROUND,

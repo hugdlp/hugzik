@@ -60,9 +60,33 @@ export async function startServer(opts: StartOptions = {}): Promise<RunningServe
         .map((c) => c.trim().split("="))
         .find(([k]) => k === COOKIE)?.[1];
 
+    // Jetons des potes : verifies aupres du cerveau, reponse gardee (10 min si bon, 1 min si refuse).
+    const known = new Map<string, { ok: boolean; until: number }>();
+    const accepted = async (t: string | undefined): Promise<boolean> => {
+      if (!t) return false;
+      if (t === config.token) return true;
+      if (!config.authUrl || t.length > 200) return false;
+      const hit = known.get(t);
+      if (hit && hit.until > Date.now()) return hit.ok;
+      try {
+        const res = await fetch(config.authUrl, {
+          headers: { authorization: `Bearer ${t}` },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (res.ok || res.status === 401 || res.status === 403) {
+          if (known.size > 500) known.clear();
+          known.set(t, { ok: res.ok, until: Date.now() + (res.ok ? 10 * 60_000 : 60_000) });
+          return res.ok;
+        }
+      } catch {
+        // cerveau injoignable : on garde la derniere reponse connue
+      }
+      return hit?.ok ?? false;
+    };
+
     app.get("/connexion", async (req, reply) => {
       const t = (req.query as { t?: string }).t;
-      if (t !== config.token) return reply.code(401).type("text/plain; charset=utf-8").send("Jeton invalide.");
+      if (!t || !(await accepted(t))) return reply.code(401).type("text/plain; charset=utf-8").send("Jeton invalide.");
       return reply
         .header("set-cookie", `${COOKIE}=${encodeURIComponent(t)}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Lax`)
         .redirect("/");
@@ -73,8 +97,8 @@ export async function startServer(opts: StartOptions = {}): Promise<RunningServe
       const header = req.headers.authorization?.replace(/^Bearer\s+/i, "");
       const q = (req.query as Record<string, string | undefined> | undefined)?.t;
       const cookie = cookieToken(req.headers.cookie);
-      const ok = [header, q, cookie && decodeURIComponent(cookie)].includes(config.token);
-      if (!ok) return reply.code(401).send({ error: "unauthorized" });
+      const given = header || q || (cookie && decodeURIComponent(cookie)) || undefined;
+      if (!(await accepted(given))) return reply.code(401).send({ error: "unauthorized" });
     });
   }
 

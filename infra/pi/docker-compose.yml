@@ -8,6 +8,8 @@ services:
     restart: unless-stopped
     environment:
       MUSIKE_TOKEN: ${HUGZIK_TOKEN:?HUGZIK_TOKEN manquant dans .env}
+      # brique 6 : chaque pote ecoute avec son propre jeton (celui de son invitation), verifie par le cerveau
+      MUSIKE_AUTH_URL: https://hugzik.skaterider.ovh/brain/me
       # client VISIONOS en direct d'abord (~150 ms, fichier entier, saut OK : 10/10 au test du 07/12/2026),
       # yt-dlp seulement en secours
       MUSIKE_DIRECT_AUDIO: first
@@ -50,6 +52,22 @@ services:
     # le Pi doit rester fluide pour la lecture
     cpus: 2
     mem_limit: 1g
+
+  # Brique 6 : verifie toutes les 15 min qu'un titre sort, met yt-dlp a jour par musike, alerte sur le telephone.
+  watchdog:
+    build: ../../sound
+    container_name: hugzik-watchdog
+    restart: unless-stopped
+    depends_on: [musike]
+    command: ["python", "-u", "/app/watchdog.py"]
+    environment:
+      MUSIKE_URL: http://musike:4180
+      MUSIKE_TOKEN: ${HUGZIK_TOKEN}
+      PUBLIC_URL: https://hugzik.skaterider.ovh
+      # sujet ntfy (https://ntfy.sh/<sujet>) ou webhook Discord ; vide = journal seulement
+      ALERT_URL: ${ALERT_URL:-}
+    cpus: 0.25
+    mem_limit: 96m
 
 volumes:
   data:

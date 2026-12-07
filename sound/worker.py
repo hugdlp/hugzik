@@ -64,6 +64,11 @@ def main() -> None:
                 vector = analyze(track_id)
                 item = {"id": track_id, "vector": vector, "version": VERSION}
                 log.info("%s analyse en %.1fs", track_id, time.time() - t)
+            except httpx.TransportError as e:
+                # coupure (musike qui redemarre, reseau) : pas un echec du titre, il reviendra dans la file
+                log.warning("%s : %s ; on reessaiera", track_id, e)
+                time.sleep(30)
+                continue
             except Exception as e:
                 item = {"id": track_id, "error": str(e)[:300], "version": VERSION}
                 log.warning("%s : %s", track_id, e)

@@ -39,6 +39,11 @@ export const config = {
   location: process.env.MUSIKE_LOCATION ?? "BR",
   /** hugzik : jeton exige sur /api/* quand le serveur est expose (app native). Vide = pas de jeton. */
   token: process.env.MUSIKE_TOKEN ?? "",
+  /**
+   * hugzik : jetons personnels des potes. Un jeton autre que MUSIKE_TOKEN est accepte si cette URL (le /me du
+   * cerveau) repond 200 avec lui. Vide = seul MUSIKE_TOKEN passe.
+   */
+  authUrl: process.env.MUSIKE_AUTH_URL ?? "",
   /** HTTP for youtubei.js; the platform's own fetch here (the Android app passes its native one). */
   fetch: undefined as typeof fetch | undefined,
 };

@@ -2,7 +2,7 @@
 // Le jeton du pote est garde dans AsyncStorage ; les ecoutes non envoyees (hors ligne) attendent dans une file.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { BASE_URL, type Track } from './api';
+import { BASE_URL, setUserToken, type Track } from './api';
 
 const TOKEN_KEY = 'hugzik.brainToken';
 const PENDING_KEY = 'hugzik.pendingListens';
@@ -11,11 +11,13 @@ let token: string | null = null;
 
 export async function loadToken(): Promise<string | null> {
   token = await AsyncStorage.getItem(TOKEN_KEY);
+  setUserToken(token);
   return token;
 }
 
 export async function saveToken(t: string | null): Promise<void> {
   token = t;
+  setUserToken(t);
   if (t) await AsyncStorage.setItem(TOKEN_KEY, t);
   else await AsyncStorage.removeItem(TOKEN_KEY);
 }
@@ -198,3 +200,17 @@ export type SoundPath = SoundPending | { status: 'ready'; tracks: Track[]; pool:
 export const soundSimilar = (id: string) => call<SoundSimilar>(`/sound/similar/${encodeURIComponent(id)}`);
 export const soundPath = (start: string, end: string, steps = 12) =>
   call<SoundPath>(`/sound/path?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&steps=${steps}`);
+
+// ---------- brique 6 : le fil des potes ----------
+
+export type FeedTrack = { who: string; at: string; track: Track; plays?: number };
+export type FeedRating = { who: string; at: string; rating: number; album: AlbumRef };
+export type FriendsFeed = {
+  friends: number;
+  discoveries: FeedTrack[];
+  loops: FeedTrack[];
+  likes: FeedTrack[];
+  ratings: FeedRating[];
+};
+
+export const friendsFeed = () => call<FriendsFeed>('/friends/feed');

@@ -21,7 +21,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPEx
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from . import discover, explore, mixes, sound
+from . import discover, explore, friends, mixes, sound
 from . import listenbrainz as lb
 from .db import migrate, pool
 
@@ -473,6 +473,13 @@ async def sound_similar(track_id: str, limit: int = 30, user: dict = Depends(cur
 @api.get("/sound/path")
 async def sound_path(start: str, end: str, steps: int = 12, user: dict = Depends(current_user)) -> dict:
     return await sound.path(start, end, max(3, min(steps, 30)))
+
+
+# ---------- brique 6 : le fil des potes ----------
+
+@api.get("/friends/feed")
+async def friends_feed(user: dict = Depends(current_user)) -> dict:
+    return await friends.feed(user["id"])
 
 
 @api.get("/invite", response_class=HTMLResponse)

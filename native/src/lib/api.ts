@@ -13,13 +13,28 @@ export type Track = {
 };
 
 export const BASE_URL = (process.env.EXPO_PUBLIC_HUGZIK_URL ?? 'http://localhost:4180').replace(/\/$/, '');
-const TOKEN = process.env.EXPO_PUBLIC_HUGZIK_TOKEN ?? '';
+// Jeton maitre (build de dev de Hugo seulement). Les potes ecoutent avec le jeton de leur invitation,
+// que musike verifie aupres du cerveau : on ne distribue jamais le jeton maitre.
+const MASTER = process.env.EXPO_PUBLIC_HUGZIK_TOKEN ?? '';
+let userToken: string | null = null;
+
+/** Appele par brain.ts quand le pote se connecte ou se deconnecte. */
+export function setUserToken(t: string | null): void {
+  userToken = t;
+}
+
+/** Peut-on ecouter (jeton perso ou jeton maitre) ? */
+export function hasMusicAccess(): boolean {
+  return !!(userToken || MASTER);
+}
+
+const token = () => userToken || MASTER;
 // langue des textes renvoyes par le serveur (musike : en ou pt-BR)
 const LANG = 'en';
 
 function headers(): Record<string, string> {
   const h: Record<string, string> = { 'accept-language': LANG };
-  if (TOKEN) h.Authorization = `Bearer ${TOKEN}`;
+  if (token()) h.Authorization = `Bearer ${token()}`;
   return h;
 }
 
@@ -47,7 +62,8 @@ export function prepare(id: string): void {
 
 // Le jeton passe aussi dans l'URL : le lecteur natif ne renvoie pas toujours les en-tetes sur chaque requete Range.
 export function streamUrl(id: string): string {
-  return `${BASE_URL}/api/stream/${id}/audio${TOKEN ? `?t=${encodeURIComponent(TOKEN)}` : ''}`;
+  const t = token();
+  return `${BASE_URL}/api/stream/${id}/audio${t ? `?t=${encodeURIComponent(t)}` : ''}`;
 }
 
 /**
@@ -55,7 +71,8 @@ export function streamUrl(id: string): string {
  * chaine sur iOS (« cannot be cast to type AudioSource »), meme si le type TypeScript l'accepte.
  */
 export function streamSource(id: string): { uri: string; headers?: Record<string, string> } {
-  return { uri: streamUrl(id), headers: TOKEN ? { Authorization: `Bearer ${TOKEN}` } : undefined };
+  const t = token();
+  return { uri: streamUrl(id), headers: t ? { Authorization: `Bearer ${t}` } : undefined };
 }
 
 export function artistLine(t: Track): string {

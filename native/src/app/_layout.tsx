@@ -35,6 +35,7 @@ export default function RootLayout() {
             <Stack.Screen name="mix/[id]" />
             <Stack.Screen name="sound/[id]" />
             <Stack.Screen name="path" />
+            <Stack.Screen name="friends" />
           </Stack>
           <StatusBar style="light" />
         </ThemeProvider>

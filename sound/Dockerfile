@@ -9,6 +9,6 @@ FROM python:3.12-slim-trixie
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir httpx==0.28.1
 COPY --from=build /src/target/release/bliss-analyze /usr/local/bin/bliss-analyze
-COPY worker.py /app/worker.py
+COPY worker.py watchdog.py /app/
 USER nobody
 CMD ["python", "-u", "/app/worker.py"]

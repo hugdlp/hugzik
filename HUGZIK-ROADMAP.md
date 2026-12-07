@@ -101,7 +101,7 @@ Fork de musike, serveur sur le Pi, HTTPS par le VPS, jeton, app Expo (recherche,
 - « Plus comme ça » par le son, **chemin entre deux morceaux**, recherche en texte libre (CLAP, façon AudioMuse).
 - Ça répare ce que les métadonnées ratent : les artistes sans tags, la musique très récente.
 
-### Brique 6 : fiabilité et ouverture aux potes (2-3 j)
+### Brique 6 : fiabilité et ouverture aux potes (2-3 j) — faite le 07/12/2026 (watchdog + ntfy, jetons perso, fil ; builds des potes a lancer)
 - **Watchdog** : un titre test toutes les X minutes ; s'il échoue, mise à jour de yt-dlp (musike sait déjà le faire : `POST /api/system/ytdlp`) ; alerte Discord / ntfy si ça ne suffit pas.
 - Distribution iOS ad hoc (compte Apple déjà payé), APK Android, `/connexion?t=` pour le web.
 - Fil des potes : « ce que tes potes découvrent », albums notés récemment.
