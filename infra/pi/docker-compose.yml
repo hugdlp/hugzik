@@ -34,6 +34,23 @@ services:
       # cle privee dediee au tunnel (ssh-keygen -t ed25519 -f ./tunnel_key -N "")
       - ./tunnel_key:/keys/id_ed25519:ro
 
+  # Brique 5 : analyse du son (bliss) des titres, vecteurs envoyes au cerveau (VPS) en HTTPS.
+  sound:
+    build: ../../sound
+    container_name: hugzik-sound
+    restart: unless-stopped
+    depends_on: [musike]
+    environment:
+      MUSIKE_URL: http://musike:4180
+      MUSIKE_TOKEN: ${HUGZIK_TOKEN}
+      BRAIN_URL: https://hugzik.skaterider.ovh/brain
+      SOUND_TOKEN: ${SOUND_TOKEN:?SOUND_TOKEN manquant dans .env}
+      # pause entre deux titres : on ne tire pas sur YouTube
+      SOUND_PAUSE_S: "6"
+    # le Pi doit rester fluide pour la lecture
+    cpus: 2
+    mem_limit: 1g
+
 volumes:
   data:
   cache:

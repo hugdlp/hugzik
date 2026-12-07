@@ -21,11 +21,12 @@ from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPEx
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from . import discover, explore, mixes
+from . import discover, explore, mixes, sound
 from . import listenbrainz as lb
 from .db import migrate, pool
 
 ADMIN_TOKEN = os.environ.get("BRAIN_ADMIN_TOKEN", "")
+SOUND_TOKEN = os.environ.get("BRAIN_SOUND_TOKEN", "")
 PUBLIC_URL = os.environ.get("BRAIN_PUBLIC_URL", "https://hugzik.skaterider.ovh")
 
 
@@ -112,7 +113,7 @@ async def create_user(body: NewUserIn) -> dict:
             await conn.execute("INSERT INTO users (name, token_hash) VALUES (%s, %s)", (body.name, _hash(token)))
         except Exception:
             raise HTTPException(409, "ce nom existe deja")
-    return {"name": body.name, "token": token, "link": f"hugzik://connexion?token={token}"}
+    return {"name": body.name, "token": token, "link": f"hugzik://connexion?token={token}", "invite": f"{PUBLIC_URL}/brain/invite#token={token}"}
 
 
 @api.post("/admin/users/{name}/token", dependencies=[Depends(_admin)])
@@ -123,7 +124,7 @@ async def reset_token(name: str) -> dict:
         cur = await conn.execute("UPDATE users SET token_hash = %s WHERE name = %s", (_hash(token), name))
         if cur.rowcount == 0:
             raise HTTPException(404, "inconnu")
-    return {"name": name, "token": token, "link": f"hugzik://connexion?token={token}"}
+    return {"name": name, "token": token, "link": f"hugzik://connexion?token={token}", "invite": f"{PUBLIC_URL}/brain/invite#token={token}"}
 
 
 @api.get("/admin/users", dependencies=[Depends(_admin)])
@@ -428,6 +429,56 @@ async def get_mixes(user: dict = Depends(current_user)) -> dict:
 @api.get("/daylist")
 async def get_daylist(tz: str = "Europe/Paris", user: dict = Depends(current_user)) -> dict:
     return await mixes.daylist(user, tz[:64])
+
+
+# ---------- brique 5 : le son ----------
+
+def _sound_worker(x_sound_token: str = Header(default="")) -> None:
+    if not SOUND_TOKEN or not secrets.compare_digest(x_sound_token, SOUND_TOKEN):
+        raise HTTPException(403, "reserve au Pi")
+
+
+class SoundItem(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    vector: list[float] | None = Field(default=None, max_length=64)
+    version: str = Field(default="?", max_length=40)
+    error: str | None = Field(default=None, max_length=300)
+
+
+class SoundBatch(BaseModel):
+    items: list[SoundItem] = Field(max_length=100)
+
+
+@api.get("/sound/todo", dependencies=[Depends(_sound_worker)])
+async def sound_todo(limit: int = 10) -> dict:
+    return {"ids": await sound.todo(min(limit, 50))}
+
+
+@api.post("/sound/vectors", dependencies=[Depends(_sound_worker)])
+async def sound_vectors(body: SoundBatch) -> dict:
+    return {"stored": await sound.store([i.model_dump() for i in body.items])}
+
+
+@api.get("/sound/stats")
+async def sound_stats(user: dict = Depends(current_user)) -> dict:
+    return await sound.stats()
+
+
+@api.get("/sound/similar/{track_id}")
+async def sound_similar(track_id: str, limit: int = 30, user: dict = Depends(current_user)) -> dict:
+    """{status: ready, tracks} ou {status: pending} (le titre passe en tete de la file du Pi)."""
+    return await sound.similar(track_id, min(limit, 60))
+
+
+@api.get("/sound/path")
+async def sound_path(start: str, end: str, steps: int = 12, user: dict = Depends(current_user)) -> dict:
+    return await sound.path(start, end, max(3, min(steps, 30)))
+
+
+@api.get("/invite", response_class=HTMLResponse)
+async def invite_page() -> str:
+    """Page d'invitation : le jeton est dans le #fragment (jamais envoye au serveur ni dans les journaux)."""
+    return (Path(__file__).parent / "invite.html").read_text(encoding="utf-8")
 
 
 @api.get("/import", response_class=HTMLResponse)

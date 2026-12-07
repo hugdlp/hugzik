@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hugzik · invitation</title>
+<style>
+  body { font: 17px/1.5 system-ui, sans-serif; background: #0b0b0d; color: #f4f4f6; max-width: 520px; margin: 0 auto; padding: 32px 24px; }
+  h1 { font-size: 30px; margin: 0 0 8px; } p { color: #a0a0ab; }
+  a.button, button { display: block; width: 100%; box-sizing: border-box; text-align: center; margin-top: 16px; padding: 15px; border: 0;
+    border-radius: 999px; background: #ff5a36; color: #0b0b0d; font-weight: 800; font-size: 17px; text-decoration: none; }
+  button.ghost { background: transparent; color: #f4f4f6; border: 1px solid #2a2a31; }
+  ol { color: #a0a0ab; padding-left: 20px; } #missing { display: none; color: #ff6b6b; }
+</style>
+</head>
+<body>
+<h1>Bienvenue sur hugzik</h1>
+<p>Ton accès perso : tes titres likés, tes écoutes, tes mixes et tes notes sont rangés sur ce compte.</p>
+<p id="missing">Ce lien est incomplet : demande-en un nouveau.</p>
+<a class="button" id="open" href="#">Ouvrir dans l’app hugzik</a>
+<button class="ghost" id="copy">Copier mon jeton</button>
+<ol>
+  <li>L’app hugzik doit être installée sur ton iPhone.</li>
+  <li>Touche « Ouvrir dans l’app hugzik ». Si rien ne se passe : copie ton jeton, puis colle-le dans l’app (Réglages → Se connecter).</li>
+  <li>Garde ce lien pour toi : il ouvre ton compte.</li>
+</ol>
+<script>
+  const token = new URLSearchParams(location.hash.slice(1)).get('token');
+  if (!token) {
+    document.getElementById('missing').style.display = 'block';
+    document.getElementById('open').style.display = 'none';
+    document.getElementById('copy').style.display = 'none';
+  } else {
+    document.getElementById('open').href = 'hugzik://connexion?token=' + encodeURIComponent(token);
+    document.getElementById('copy').onclick = async (ev) => {
+      await navigator.clipboard.writeText(token);
+      ev.target.textContent = 'Jeton copié';
+    };
+  }
+</script>
+</body>
+</html>

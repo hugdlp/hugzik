@@ -1,0 +1,13 @@
+[package]
+name = "bliss-analyze"
+version = "0.1.0"
+edition = "2021"
+
+# Analyse bliss d'un fichier WAV (ffmpeg convertit avant) : pas de dependance aux bibliotheques FFmpeg.
+[dependencies]
+bliss-audio = { version = "0.14", default-features = false, features = ["analysis", "symphonia-wav"] }
+serde_json = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1

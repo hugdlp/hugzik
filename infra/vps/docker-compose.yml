@@ -39,6 +39,8 @@ services:
       BRAIN_ADMIN_TOKEN: ${BRAIN_ADMIN_TOKEN:?jeton admin manquant}
       # recherche des titres sur musike (Pi) par le tunnel : le VPS ne parle pas a YouTube
       BRAIN_MUSIKE_TOKEN: ${BRAIN_MUSIKE_TOKEN:?jeton musike manquant}
+      # le Pi (hugzik-sound) s'en sert pour prendre du travail et rendre les vecteurs de son
+      BRAIN_SOUND_TOKEN: ${BRAIN_SOUND_TOKEN:?jeton du service son manquant}
     networks: [skaterider]
     mem_limit: 256m
     cpus: 0.5

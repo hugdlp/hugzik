@@ -188,3 +188,13 @@ export async function mixById(id: string): Promise<Mix | null> {
   if (id === 'daylist') return (await daylist()).daylist ?? null;
   return (await mixes()).mixes?.find((m) => m.id === id) ?? null;
 }
+
+// ---------- le son (brique 5 : vecteurs bliss calcules sur le Pi) ----------
+
+export type SoundPending = { status: 'pending'; analyzed: number; pending: number; failed: number };
+export type SoundSimilar = SoundPending | { status: 'ready'; seed: Track; tracks: Track[]; pool: number };
+export type SoundPath = SoundPending | { status: 'ready'; tracks: Track[]; pool: number };
+
+export const soundSimilar = (id: string) => call<SoundSimilar>(`/sound/similar/${encodeURIComponent(id)}`);
+export const soundPath = (start: string, end: string, steps = 12) =>
+  call<SoundPath>(`/sound/path?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&steps=${steps}`);

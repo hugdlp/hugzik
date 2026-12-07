@@ -10,21 +10,27 @@ import { LikeButton } from '@/components/like-button';
 import { TrackRow } from '@/components/track-row';
 import { Colors, Radius } from '@/constants/theme';
 import { artistLine, cover, formatTime, type Track } from '@/lib/api';
+import { useLibrary } from '@/lib/library';
 import { openArtistByName } from '@/lib/navigation';
 import { usePlayer } from '@/lib/player';
 
-// le lecteur est une modale : on la ferme avant d'ouvrir la page artiste
-function openArtistOf(t: Track) {
+// le lecteur est une modale : on la ferme avant d'ouvrir une autre page
+function afterClose(go: () => void) {
   router.back();
-  setTimeout(() => {
+  setTimeout(go, 350);
+}
+
+function openArtistOf(t: Track) {
+  afterClose(() => {
     if (t.artistId) router.push({ pathname: '/artist/[id]', params: { id: t.artistId } });
     else void openArtistByName(t.artist.split(',')[0]);
-  }, 350);
+  });
 }
 
 export default function PlayerScreen() {
   const { current, status, queue, toggle, next, previous, seekTo, skipTo } = usePlayer();
   const { width } = useWindowDimensions();
+  const { user } = useLibrary();
   const [barWidth, setBarWidth] = useState(1);
 
   if (!current) {
@@ -95,6 +101,27 @@ export default function PlayerScreen() {
               </Pressable>
             </View>
 
+            {user && (
+              <View style={styles.soundRow}>
+                <Pressable
+                  style={styles.soundButton}
+                  onPress={() =>
+                    afterClose(() => router.push({ pathname: '/sound/[id]', params: { id: current.id, title: current.title } }))
+                  }>
+                  <SymbolView name="waveform" tintColor={Colors.text} size={16} />
+                  <Text style={styles.soundText}>Même son</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.soundButton}
+                  onPress={() =>
+                    afterClose(() => router.push({ pathname: '/path', params: { from: current.id, title: current.title } }))
+                  }>
+                  <SymbolView name="point.topleft.down.to.point.bottomright.curvepath" tintColor={Colors.text} size={16} />
+                  <Text style={styles.soundText}>Chemin vers…</Text>
+                </Pressable>
+              </View>
+            )}
+
             {upcoming.length > 0 && <Text style={styles.section}>À suivre</Text>}
           </View>
         }
@@ -131,4 +158,16 @@ const styles = StyleSheet.create({
   },
   section: { alignSelf: 'stretch', color: Colors.text, fontSize: 18, fontWeight: '700', marginTop: 32, marginBottom: 4 },
   hint: { color: Colors.textSecondary, textAlign: 'center', marginTop: 60 },
+  soundRow: { flexDirection: 'row', gap: 10, marginTop: 24 },
+  soundButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  soundText: { color: Colors.text, fontWeight: '600', fontSize: 14 },
 });

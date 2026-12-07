@@ -96,7 +96,7 @@ Fork de musike, serveur sur le Pi, HTTPS par le VPS, jeton, app Expo (recherche,
 - **Daylist** : ton historique découpé par moment (jour × heure) ; pour le créneau en cours, les tags dominants → une playlist renouvelée toutes les ~4 h, avec un nom généré (« lundi soir shoegaze brumeux »).
 - Le nom vient d'un LLM *(option ; sinon un gabarit)*.
 
-### Brique 5 : comprendre le son (bonus, 4-5 j)
+### Brique 5 : comprendre le son (bonus, 4-5 j) — faite le 07/12/2026 (bliss sur le Pi, ~30 s par titre ; recherche texte CLAP pas faite)
 - Analyse des titres déjà en cache sur le Pi : **bliss-rs** (léger) puis **Discogs-EffNet** si le Pi suit.
 - « Plus comme ça » par le son, **chemin entre deux morceaux**, recherche en texte libre (CLAP, façon AudioMuse).
 - Ça répare ce que les métadonnées ratent : les artistes sans tags, la musique très récente.

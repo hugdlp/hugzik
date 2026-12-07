@@ -30,6 +30,8 @@ iPhone (native/)  ──HTTPS──>  hugzik.skaterider.ovh
 FastAPI + Postgres (base `hugzik` du Postgres de Skate Rider, role `hugzik` sans acces a `skaterider_db`).
 Migrations SQL `brain/migrations/NNN_*.sql`, appliquees au demarrage.
 
+- Inviter un pote : `.\scripts\invite.ps1 julie` (ou `-Reset` pour un nouveau lien) -> lien
+  `https://hugzik.skaterider.ovh/brain/invite#token=...` a lui envoyer (bouton « Ouvrir dans l'app hugzik »).
 - Comptes : un jeton par pote, l'admin le cree (`BRAIN_ADMIN_TOKEN` dans `/home/sites/hugzik/.env`) :
   `curl -X POST -H "x-admin-token: ..." -H "content-type: application/json" -d '{"name":"pote"}' https://hugzik.skaterider.ovh/brain/admin/users`
   -> lien `hugzik://connexion?token=...` a ouvrir sur le telephone. Jeton perdu : `POST /brain/admin/users/<nom>/token`.
@@ -57,6 +59,12 @@ Migrations SQL `brain/migrations/NNN_*.sql`, appliquees au demarrage.
   sur les genres de tes artistes (12 derniers mois + likes), 2 titres connus pour 1 nouveau (artistes voisins labs LB +
   top titres LB, jeton LB requis). Daylist : jour x moment (matin 5-11 h, apres-midi, soir 17-22 h, nuit), genres qui
   distinguent le creneau -> nom « shoegaze dream pop lundi soir » (gabarit, pas de LLM).
+- Son (brique 5) : `sound/` tourne sur le Pi (`hugzik-sound`, 2 CPU max) : prend du travail sur `/brain/sound/todo`
+  (titres demandes, puis likes, puis ecoutes), recupere l'audio par musike (cache local si deja joue), ffmpeg -> WAV
+  mono 22 kHz, `bliss-analyze` (Rust, bliss-audio 0.14 + Symphonia) -> vecteur, renvoye sur `/brain/sound/vectors`
+  (`x-sound-token` = `SOUND_TOKEN` du Pi = `BRAIN_SOUND_TOKEN` du VPS). Une pause de 6 s entre deux titres.
+  App : `/brain/sound/similar/<id>` (« Meme son », 2 titres max par artiste) et `/brain/sound/path?start=&end=`
+  (« Chemin vers… » : interpolation entre les deux vecteurs, titre le plus proche a chaque etape).
 - musike (fork) : la page artiste renvoie aussi `related` (« Fans might also like » de YouTube Music).
 - Docs de l'API : `/brain/docs`.
 
