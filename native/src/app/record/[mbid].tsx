@@ -2,26 +2,17 @@
 // et terriers expliques (membres, producteur, label, meme genre la meme annee).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
-import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { RecordArtistLink } from '@/components/record-artist-link';
 import { RecordRatingCard } from '@/components/record-rating-card';
+import { TrackRow } from '@/components/track-row';
 import { formatListeners, GenreChips, RecordTile } from '@/components/rym';
 import { Shelf } from '@/components/shelf';
-import {
-  EmptyState,
-  HeroHeader,
-  IconButton,
-  PlayButton,
-  Screen,
-  SectionHeader,
-  TopBar,
-  useChromeInset,
-} from '@/components/ui';
+import { EmptyState, HeroHeader, PlayButton, Screen, SectionHeader, TopBar, useChromeInset } from '@/components/ui';
 import { Colors, Radius, Spacing, Type } from '@/constants/theme';
-import { albumPage } from '@/lib/api';
+import { albumPage, prepareMany } from '@/lib/api';
 import { rateRecord, recordPage, recordYoutubeAlbum, type RecordPage } from '@/lib/brain';
 import { openArtistByName } from '@/lib/navigation';
 import { usePlayer } from '@/lib/player';
@@ -32,10 +23,15 @@ export default function RecordScreen() {
   const { mbid } = useLocalSearchParams<{ mbid: string }>();
   const queryClient = useQueryClient();
   const key = ['brain', 'record', mbid];
-  const q = useQuery({ queryKey: key, queryFn: () => recordPage(mbid), staleTime: 3600_000 });
-  const { playList } = usePlayer();
+  // les « terriers » arrivent apres la fiche (status building) : on redemande tant qu'ils chauffent
+  const q = useQuery({
+    queryKey: key,
+    queryFn: () => recordPage(mbid),
+    staleTime: 3600_000,
+    refetchInterval: (query) => (query.state.data?.status === 'building' ? 2500 : false),
+  });
+  const { playList, current } = usePlayer();
   const bottom = useChromeInset();
-  const [listen, setListen] = useState<'idle' | 'busy' | 'missing'>('idle');
 
   const rate = useMutation({
     mutationFn: (rating: number | null) => rateRecord(mbid, rating),
@@ -50,21 +46,25 @@ export default function RecordScreen() {
     onError: () => void queryClient.invalidateQueries({ queryKey: key }),
   });
 
-  const youtubeAlbum = async () => {
-    setListen('busy');
-    const id = await recordYoutubeAlbum(mbid).catch(() => null);
-    setListen(id ? 'idle' : 'missing');
-    return id;
-  };
-  const play = async () => {
-    const id = await youtubeAlbum();
-    if (!id) return;
-    const al = await albumPage(id).catch(() => null);
-    if (al?.tracks.length) playList(al.tracks, 0);
-  };
-  const openYoutube = async () => {
-    const id = await youtubeAlbum();
-    if (id) router.push({ pathname: '/album/[id]', params: { id } });
+  // les titres de l'album (YouTube Music via le Pi), charges en meme temps que la fiche : affiches directement
+  const yt = useQuery({
+    queryKey: ['brain', 'record-tracks', mbid],
+    queryFn: async () => {
+      const id = await recordYoutubeAlbum(mbid);
+      const page = id ? await albumPage(id) : null;
+      // le premier titre est pret cote serveur avant meme qu'on appuie sur « Ecouter »
+      if (page?.tracks.length)
+        prepareMany(
+          page.tracks.map((t) => t.id),
+          1,
+        );
+      return page;
+    },
+    staleTime: 3600_000,
+  });
+  const tracks = yt.data?.tracks ?? [];
+  const play = (index = 0) => {
+    if (tracks.length) playList(tracks, index);
   };
 
   const r = q.data;
@@ -106,17 +106,32 @@ export default function RecordScreen() {
           }
         >
           <RecordArtistLink name={r.artist} onPress={() => void openArtistByName(r.artist)} />
-          <IconButton
-            name="list.bullet"
-            label="Voir les titres"
-            size={22}
-            color={Colors.textSecondary}
-            onPress={openYoutube}
-          />
           <View style={styles.flex} />
-          <PlayButton label="Écouter l’album" loading={listen === 'busy'} onPress={() => void play()} />
+          <PlayButton label="Écouter l’album" loading={yt.isLoading} onPress={() => play()} />
         </HeroHeader>
-        {listen === 'missing' && <Text style={[styles.hint, styles.left]}>Introuvable sur YouTube Music.</Text>}
+
+        {yt.isLoading ? (
+          <View style={styles.tracksWait}>
+            <ActivityIndicator color={Colors.textSecondary} />
+            <Text style={styles.hint}>On cherche l’album sur YouTube Music…</Text>
+          </View>
+        ) : tracks.length ? (
+          <View>
+            {tracks.map((t, i) => (
+              <TrackRow
+                key={t.id}
+                track={t}
+                index={i + 1}
+                hideAlbum
+                showDuration
+                active={t.id === current?.id}
+                onPress={() => play(i)}
+              />
+            ))}
+          </View>
+        ) : (
+          <Text style={[styles.hint, styles.left]}>Introuvable sur YouTube Music.</Text>
+        )}
 
         <View style={styles.section}>
           <RecordRatingCard
@@ -143,7 +158,13 @@ export default function RecordScreen() {
             ))}
           </Shelf>
         ))}
-        {r.holes.length === 0 && (
+        {r.status === 'building' && (
+          <View style={[styles.tracksWait, styles.section]}>
+            <ActivityIndicator color={Colors.textSecondary} />
+            <Text style={styles.hint}>On creuse autour de l’album…</Text>
+          </View>
+        )}
+        {r.holes.length === 0 && r.status !== 'building' && (
           <Text style={[styles.hint, styles.left, styles.section]}>
             Pas encore de terriers pour cet album (il n’est pas sur Wikidata) : creuse par ses genres.
           </Text>
@@ -155,6 +176,7 @@ export default function RecordScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  tracksWait: { alignItems: 'center', gap: Spacing.sm, paddingVertical: Spacing.xl },
   center: { marginTop: 56, alignItems: 'center', gap: Spacing.md, paddingHorizontal: Spacing.xl },
   cover: {
     width: COVER,

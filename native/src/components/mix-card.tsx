@@ -14,6 +14,8 @@ export function openMix(m: Mix) {
 /** Pochettes distinctes d'un mix (4 max), pour les mosaiques. */
 export function mixCovers(mix: Mix, max = 4): string[] {
   const seen = new Set<string>();
+  // mix de l'accueil pas encore ouvert : les photos de ses artistes
+  if (!mix.tracks.length) return (mix.image ? [mix.image] : (mix.covers ?? [])).slice(0, max);
   for (const t of mix.tracks) {
     const c = cover(t);
     if (c && !seen.has(c)) seen.add(c);

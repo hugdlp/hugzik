@@ -2,15 +2,16 @@
 import { useQuery } from '@tanstack/react-query';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { GenreGrid } from '@/components/search-browse';
 import { ArtistShelf, BestResult } from '@/components/search-results';
-import { useRadio } from '@/components/discovery';
+import { router } from 'expo-router';
 import { TrackRow } from '@/components/track-row';
 import { EmptyState, Loading, Screen, SectionHeader, TabHeader, useChromeInset } from '@/components/ui';
 import { Colors, Radius, Spacing, Type } from '@/constants/theme';
 import { searchArtists, searchTracks, type Track } from '@/lib/api';
+import { genres } from '@/lib/brain';
 import { useLibrary } from '@/lib/library';
 import { usePlayer } from '@/lib/player';
 
@@ -30,7 +31,6 @@ export default function SearchScreen() {
   const q = useDebounced(text.trim(), 350);
   const { playList, current } = usePlayer();
   const { user } = useLibrary();
-  const radio = useRadio();
   const bottom = useChromeInset();
 
   const search = useQuery({
@@ -47,9 +47,16 @@ export default function SearchScreen() {
   // un titre de la recherche lance ce titre puis sa radio (pas le reste des resultats)
   const play = (t: Track) => playList([t], 0);
 
-  // tuile de genre : radio du genre si ListenBrainz est relie, sinon on cherche le genre
+  // genres MusicBrainz (meme cache que l'onglet Explorer) : une tuile ouvre la page du genre
+  const allGenres = useQuery({
+    queryKey: ['brain', 'genres'],
+    queryFn: genres,
+    staleTime: 24 * 3600_000,
+    enabled: !!user,
+  });
   const pickGenre = (genre: string) => {
-    if (user?.listenbrainz) void radio.start(`tag:(${genre})`);
+    const g = allGenres.data?.genres.find((x) => x.name.toLowerCase() === genre.toLowerCase());
+    if (g) router.push({ pathname: '/genre/[mbid]', params: { mbid: g.mbid } });
     else setText(genre);
   };
 
@@ -67,11 +74,7 @@ export default function SearchScreen() {
         <View style={styles.browseHead}>
           <SectionHeader title="Parcourir tout" />
         </View>
-        {radio.error && <Text style={styles.error}>{radio.error}</Text>}
-        <GenreGrid
-          onPick={pickGenre}
-          loading={radio.loading?.startsWith('tag:(') ? radio.loading.slice(5, -1) : null}
-        />
+        <GenreGrid onPick={pickGenre} />
       </ScrollView>
     ) : search.isFetching && !search.data ? (
       <Loading />
@@ -151,5 +154,4 @@ const styles = StyleSheet.create({
   body: { flex: 1 },
   browseHead: { marginTop: Spacing.md },
   tracksHead: { marginTop: Spacing.xxl, marginBottom: -Spacing.sm },
-  error: { color: Colors.danger, ...Type.caption, paddingHorizontal: Spacing.lg, marginBottom: Spacing.md },
 });

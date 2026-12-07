@@ -8,9 +8,11 @@ import { ArtistBubble } from '@/components/cards';
 import { titleCase } from '@/components/explore-ui';
 import { GenreChips, RecordTile } from '@/components/rym';
 import { Shelf } from '@/components/shelf';
-import { Chip, EmptyState, HeroHeader, Loading, Screen, TopBar, useChromeInset } from '@/components/ui';
+import { useRadio } from '@/components/discovery';
+import { Chip, EmptyState, HeroHeader, Loading, PlayButton, Screen, TopBar, useChromeInset } from '@/components/ui';
 import { Colors, Radius, Spacing, Type, tileColor } from '@/constants/theme';
 import { genrePage, type AlbumRef } from '@/lib/brain';
+import { useLibrary } from '@/lib/library';
 import { openArtistByName } from '@/lib/navigation';
 
 // « pepite » : un album que moins de 500 personnes ont ecoute sur ListenBrainz
@@ -19,12 +21,20 @@ const TILE = 150;
 
 export default function GenreScreen() {
   const { mbid } = useLocalSearchParams<{ mbid: string }>();
-  const q = useQuery({ queryKey: ['brain', 'genre', mbid], queryFn: () => genrePage(mbid), staleTime: 3600_000 });
+  // premiere ouverture : le cerveau repond vite avec une page partielle (status building), on redemande
+  const q = useQuery({
+    queryKey: ['brain', 'genre', mbid],
+    queryFn: () => genrePage(mbid),
+    staleTime: 3600_000,
+    refetchInterval: (query) => (query.state.data?.status === 'building' ? 2500 : false),
+  });
   const [decade, setDecade] = useState<number | null>(null);
   const [gems, setGems] = useState(false);
   const [opening, setOpening] = useState<string | null>(null);
   const [more, setMore] = useState(false);
   const bottom = useChromeInset();
+  const radio = useRadio();
+  const { user } = useLibrary();
   const g = q.data;
 
   const decades = useMemo(() => {
@@ -49,9 +59,7 @@ export default function GenreScreen() {
         ) : (
           <View>
             <Loading />
-            <Text style={styles.wait}>
-              Première ouverture : on fouille Wikidata et MusicBrainz (jusqu’à une minute).
-            </Text>
+            <Text style={styles.wait}>Première ouverture : on fouille Wikidata et MusicBrainz…</Text>
           </View>
         )}
       </Screen>
@@ -81,23 +89,24 @@ export default function GenreScreen() {
               </Text>
               {g.description.length >= 140 && <Text style={styles.more}>{more ? 'Moins' : 'Plus'}</Text>}
             </Pressable>
+          ) : (
+            <View style={styles.flex} />
+          )}
+          {user?.listenbrainz ? (
+            <PlayButton
+              label="Radio du genre"
+              loading={radio.loading === `tag:(${g.name})`}
+              onPress={() => void radio.start(`tag:(${g.name})`)}
+            />
           ) : null}
         </HeroHeader>
+        {radio.error ? <Text style={styles.hint}>{radio.error}</Text> : null}
+        {g.status === 'building' ? <Text style={styles.hint}>On complète la page (MusicBrainz, Wikidata)…</Text> : null}
 
         {(g.parents.length > 0 || g.children.length > 0) && (
           <View style={styles.family}>
-            {g.parents.length > 0 && (
-              <View style={styles.familyBlock}>
-                <Text style={styles.label}>Vient de</Text>
-                <GenreChips genres={g.parents} />
-              </View>
-            )}
-            {g.children.length > 0 && (
-              <View style={styles.familyBlock}>
-                <Text style={styles.label}>A donné</Text>
-                <GenreChips genres={g.children} />
-              </View>
-            )}
+            {g.parents.length > 0 && <GenreChips small label="Vient de" genres={g.parents} />}
+            {g.children.length > 0 && <GenreChips small label="A donné" genres={g.children} />}
           </View>
         )}
 
@@ -160,9 +169,7 @@ const styles = StyleSheet.create({
   },
   description: { color: Colors.textSecondary, ...Type.caption, lineHeight: 19 },
   more: { color: Colors.text, ...Type.caption, fontWeight: '700', marginTop: Spacing.xs },
-  family: { paddingHorizontal: Spacing.lg, gap: Spacing.lg, marginTop: Spacing.sm },
-  familyBlock: { gap: Spacing.sm },
-  label: { color: Colors.textSecondary, ...Type.micro },
+  family: { paddingHorizontal: Spacing.lg, gap: Spacing.sm, marginTop: Spacing.xs },
   filterBar: { flexGrow: 0, marginTop: Spacing.xl },
   filters: { paddingHorizontal: Spacing.lg, gap: Spacing.sm },
   hint: { color: Colors.textSecondary, ...Type.caption, paddingHorizontal: Spacing.lg, marginTop: Spacing.sm },

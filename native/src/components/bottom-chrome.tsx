@@ -24,7 +24,7 @@ const TABS: Tab[] = [
   { href: '/library', label: 'Bibliothèque', icon: 'books.vertical', on: 'books.vertical.fill' },
 ];
 
-const HIDDEN = ['/player', '/connexion'];
+const HIDDEN = ['/player', '/connexion', '/taste'];
 
 export function BottomChrome() {
   const pathname = usePathname();

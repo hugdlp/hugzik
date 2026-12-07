@@ -21,7 +21,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPEx
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from . import discover, explore, friends, mixes, sound
+from . import discover, explore, friends, home, mixes, sound
 from . import listenbrainz as lb
 from .db import migrate, pool
 
@@ -71,6 +71,16 @@ class ListenIn(BaseModel):
     started_at: datetime
     played_ms: int = Field(ge=0)
     outcome: Literal["complete", "skip"]
+
+
+class TasteArtist(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    artistId: str | None = None
+    thumb: str | None = None
+
+
+class TasteIn(BaseModel):
+    artists: list[TasteArtist] = Field(max_length=200)
 
 
 class LbTokenIn(BaseModel):
@@ -350,7 +360,8 @@ async def for_you(refresh: bool = False, user: dict = Depends(current_user)) -> 
 async def radio(prompt: str, mode: str = "medium", user: dict = Depends(current_user)) -> dict:
     if not user["lb_token"]:
         raise HTTPException(400, "relie ListenBrainz dans les reglages pour la radio")
-    return {"tracks": await discover.radio(user["lb_token"], prompt[:300], mode)}
+    # reponse des que les premiers titres sont trouves (RADIO_BUDGET), les autres se cherchent en fond
+    return {"tracks": await discover.radio(user["lb_token"], prompt[:300], mode, budget=discover.RADIO_BUDGET)}
 
 
 @api.get("/similar-artists")
@@ -378,6 +389,7 @@ async def genres(user: dict = Depends(current_user)) -> dict:
 
 @api.get("/genres/{mbid}")
 async def genre(mbid: str, user: dict = Depends(current_user)) -> dict:
+    """{status: ready | building, ...} : premiere ouverture, page partielle (building) si pas prete en 4 s ; redemander."""
     page = await explore.genre_page(_mbid(mbid))
     if not page:
         raise HTTPException(404, "genre inconnu")
@@ -386,6 +398,7 @@ async def genre(mbid: str, user: dict = Depends(current_user)) -> dict:
 
 @api.get("/albums/{mbid}")
 async def album(mbid: str, user: dict = Depends(current_user)) -> dict:
+    """{status: ready | building, ...} : building = terriers (`holes`) encore en construction ; redemander."""
     page = await explore.album_page(_mbid(mbid), user["id"])
     if not page:
         raise HTTPException(404, "album inconnu")
@@ -419,6 +432,34 @@ async def charts(
 
 
 # ---------- brique 4 : mixes et daylist ----------
+
+# ---------- accueil facon Spotify : gouts, Daily Mix, mix par artiste et par genre ----------
+
+@api.get("/taste")
+async def get_taste(user: dict = Depends(current_user)) -> dict:
+    return {"artists": await home.taste(user["id"]), "min": home.TASTE_MIN}
+
+
+@api.put("/taste")
+async def put_taste(body: TasteIn, user: dict = Depends(current_user)) -> dict:
+    return {"artists": await home.set_taste(user["id"], [a.model_dump() for a in body.artists])}
+
+
+@api.get("/taste/suggestions")
+async def taste_suggestions(seed: str | None = None, exclude: str = "", user: dict = Depends(current_user)) -> dict:
+    """Sans `seed` : des portes d'entree ; avec : les artistes qui lui ressemblent (a inserer apres sa bulle)."""
+    return {"artists": await home.suggestions(seed, [n for n in exclude.split("|") if n])}
+
+
+@api.get("/home")
+async def get_home(user: dict = Depends(current_user)) -> dict:
+    return await home.home(user)
+
+
+@api.get("/home/mixes/{mix_id}")
+async def get_home_mix(mix_id: str, user: dict = Depends(current_user)) -> dict:
+    return await home.mix(user, mix_id)
+
 
 @api.get("/mixes")
 async def get_mixes(user: dict = Depends(current_user)) -> dict:

@@ -55,9 +55,25 @@ export async function radioFor(id: string): Promise<Track[]> {
   return (await request<{ tracks: Track[] }>(`/radio/${id}`)).tracks;
 }
 
-/** Fait resoudre le flux a l'avance par le serveur : le titre suivant demarre tout de suite. */
+// Titres deja prepares recemment : le serveur garde le debut du fichier 10 min, inutile de redemander avant.
+const PREPARE_MEMO_MS = 5 * 60_000;
+const prepared = new Map<string, number>();
+
+/**
+ * Fait resoudre le flux a l'avance par le serveur (URL YouTube + debut du fichier en memoire sur le Pi) : le titre
+ * demarre sans attendre YouTube. Sans effet si le titre a deja ete prepare il y a moins de 5 min.
+ */
 export function prepare(id: string): void {
-  void request(`/prepare/${id}`, { method: 'POST' }).catch(() => {});
+  const at = prepared.get(id);
+  if (at && Date.now() - at < PREPARE_MEMO_MS) return;
+  if (prepared.size > 300) prepared.clear();
+  prepared.set(id, Date.now());
+  void request(`/prepare/${id}`, { method: 'POST' }).catch(() => prepared.delete(id));
+}
+
+/** Prepare les `max` premiers titres d'une liste (ex. ceux visibles a l'ecran), pour un demarrage immediat. */
+export function prepareMany(ids: string[], max = 4): void {
+  for (const id of ids.slice(0, max)) prepare(id);
 }
 
 // Le jeton passe aussi dans l'URL : le lecteur natif ne renvoie pas toujours les en-tetes sur chaque requete Range.

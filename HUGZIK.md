@@ -24,6 +24,10 @@ iPhone (native/)  ──HTTPS──>  hugzik.skaterider.ovh
   tourne sur le Pi, avec l'IP de la box.
 - `MUSIKE_DIRECT_AUDIO=first` : client VISIONOS en direct, ~150 ms, fichier entier et saut OK (10/10 le 07/12/2026).
 - Changements du fork dans `server/` : jeton `MUSIKE_TOKEN` sur `/api/*` (en-tete Bearer ou `?t=`).
+- Demarrage rapide (07/12/2026) : `/api/prepare` en mode direct = URL VISIONOS + 256 Ko du debut du fichier en memoire
+  (10 min, `stream.ts` `audioHead`), plus de yt-dlp (7-10 s de processeur) sauf `?full=1` ; une requete Range qui commence
+  dans ce debut part de la memoire, la suite est demandee a googlevideo en parallele. Jeton perso deja connu : revalide
+  en fond. App : la playlist native ne porte que le titre en cours + 2 suivants (`player.tsx`), 3 suivants prepares.
 
 ## Cerveau (brain/)
 
@@ -106,3 +110,15 @@ npx expo start --dev-client
      (refaire le build apres chaque nouvel iPhone enregistre).
   2. Android : `npx eas-cli@latest build --platform android --profile preview` -> lien de l'APK.
   3. Chaque pote : `.\scripts\invite.ps1 <nom>` puis il ouvre le lien d'invitation sur son telephone.
+
+## Accueil facon Spotify (goûts, Daily Mix, mix par artiste et par genre)
+
+- `brain/brain/home.py`, table `taste_artists` (migration 007). Les artistes choisis dans l'écran « Choisis des
+  artistes que tu aimes » (`native/src/app/taste.tsx`, ouvert une fois d'office quand l'historique est mince, puis via
+  « Modifier » sous « Tes artistes ») comptent comme ~10 écoutes chacun dans `mixes._artist_weights`.
+- `GET /brain/home` : cartes seulement (Daily Mix = grappes de genres, un mix par artiste préféré + ses voisins labs
+  ListenBrainz, un mix par genre dominant, « Tes artistes » avec photos YouTube Music via le Pi). Servi périmé pendant
+  la reconstruction (12 h), `status: building` la toute première fois.
+- `GET /brain/home/mixes/{id}` : les titres, construits à l'ouverture (6-14 s à froid) et préparés en fond juste
+  après l'accueil, un mix à la fois. Titres « connus » : tes écoutes, sinon les classiques ListenBrainz de l'artiste.
+- `GET/PUT /brain/taste`, `GET /brain/taste/suggestions?seed=` (sans seed : portes d'entrée ; avec : similaires).

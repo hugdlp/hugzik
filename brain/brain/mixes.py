@@ -101,7 +101,10 @@ async def _artist_weights(user_id: int) -> dict[str, float]:
                    WHERE user_id = %(u)s AND artist <> '' AND started_at > last.m - interval '12 months' GROUP BY artist
                    UNION ALL
                    SELECT t.artist, count(*) * 5 FROM likes l JOIN tracks t ON t.id = l.track_id
-                   WHERE l.user_id = %(u)s AND t.artist <> '' GROUP BY t.artist""",
+                   WHERE l.user_id = %(u)s AND t.artist <> '' GROUP BY t.artist
+                   UNION ALL
+                   -- artistes choisis a l arrivee : une dizaine d ecoutes, vite depassees par l historique
+                   SELECT name, 10 FROM taste_artists WHERE user_id = %(u)s""",
                 {"u": user_id},
             )
         ).fetchall()

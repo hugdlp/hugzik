@@ -9,6 +9,7 @@ import asyncio
 import logging
 import os
 import re
+import time
 import unicodedata
 from difflib import SequenceMatcher
 
@@ -21,8 +22,8 @@ MUSIKE_URL = os.environ.get("BRAIN_MUSIKE_URL", "http://hugzik-gateway:4180").rs
 client = httpx.AsyncClient(
     timeout=20, headers={"authorization": f"Bearer {os.environ.get('BRAIN_MUSIKE_TOKEN', '')}", "accept-language": "en"}
 )
-# le Pi cherche sur YouTube : pas plus de quelques recherches a la fois
-_slots = asyncio.Semaphore(8)
+# le Pi cherche sur YouTube : pas plus de 4 recherches a la fois (file d'attente dans l'ordre d'arrivee)
+_slots = asyncio.Semaphore(4)
 
 
 def norm(s: str) -> str:
@@ -72,22 +73,32 @@ def as_track(row: dict) -> dict:
     return {**row, "art": row.get("art") or "", "thumb": row.get("thumb") or "", "kind": "song"}
 
 
-async def resolve(title: str, artist: str, duration_ms: int | None = None, mbid: str | None = None) -> dict | None:
-    """Titre musike (meme forme que Track) pour ce morceau, ou None."""
-    key = f"mbid:{mbid}" if mbid else f"txt:{norm(artist)}|{norm(title)}"
+def _key(title: str, artist: str, mbid: str | None) -> str:
+    return f"mbid:{mbid}" if mbid else f"txt:{norm(artist)}|{norm(title)}"
+
+
+_HIT_SQL = """SELECT r.key, r.track_id, r.resolved_at > now() - interval '14 days' AS fresh, t.id, t.title, t.artist,
+                     t.album, t.artist_id AS "artistId", t.duration, t.art, t.thumb
+              FROM resolutions r LEFT JOIN tracks t ON t.id = r.track_id WHERE r.key = ANY(%s)"""
+
+
+async def _hits(keys: list[str]) -> dict[str, dict]:
+    """Resolutions deja connues, en une requete."""
     async with pool.connection() as conn:
-        hit = await (
-            await conn.execute(
-                """SELECT r.track_id, r.resolved_at > now() - interval '14 days' AS fresh, t.id, t.title, t.artist,
-                          t.album, t.artist_id AS "artistId", t.duration, t.art, t.thumb
-                   FROM resolutions r LEFT JOIN tracks t ON t.id = r.track_id WHERE r.key = %s""",
-                (key,),
-            )
-        ).fetchone()
+        rows = await (await conn.execute(_HIT_SQL, (list(dict.fromkeys(keys)),))).fetchall()
+    return {r["key"]: r for r in rows}
+
+
+def _from_hit(hit: dict | None):
+    """Track, None (rien trouve il y a moins de 14 jours) ou ... (a chercher)."""
     if hit and hit["track_id"]:
         return as_track({k: hit[k] for k in FIELDS})
     if hit and hit["fresh"]:
         return None
+    return ...
+
+
+async def _search_store(key: str, title: str, artist: str, duration_ms: int | None, mbid: str | None) -> dict | None:
     try:
         results = await search(f"{artist} {title}")
     except httpx.HTTPError as e:
@@ -106,14 +117,76 @@ async def resolve(title: str, artist: str, duration_ms: int | None = None, mbid:
     return as_track({k: best.get(k) for k in FIELDS}) if ok else None
 
 
-async def resolve_many(items: list[dict], limit: int) -> list[dict]:
-    """items : {title, artist, duration_ms?, mbid?}. Garde l'ordre, saute les introuvables et les doublons."""
-    found = await asyncio.gather(
-        *(resolve(i["title"], i["artist"], i.get("duration_ms"), i.get("mbid")) for i in items[: limit + limit // 3])
-    )
-    out, seen = [], set()
-    for t in found:
-        if t and t["id"] not in seen:
-            seen.add(t["id"])
-            out.append(t)
+async def resolve(title: str, artist: str, duration_ms: int | None = None, mbid: str | None = None) -> dict | None:
+    """Titre musike (meme forme que Track) pour ce morceau, ou None."""
+    key = _key(title, artist, mbid)
+    found = _from_hit((await _hits([key])).get(key))
+    if found is not ...:
+        return found
+    return await _search_store(key, title, artist, duration_ms, mbid)
+
+
+# recherches qui continuent apres une reponse anticipee (elles remplissent le cache pour la prochaine fois)
+_background: set[asyncio.Task] = set()
+
+
+async def resolve_many(items: list[dict], limit: int, budget: float | None = None, min_ready: int = 5) -> list[dict]:
+    """items : {title, artist, duration_ms?, mbid?}. Garde l'ordre, saute les introuvables et les doublons.
+
+    Le cache est lu en une requete ; seuls les titres inconnus partent sur le Pi (4 a la fois, dans l'ordre),
+    et on s'arrete des que les `limit` premiers sont connus. Avec `budget` (secondes) : passe ce delai, on
+    repond avec les titres deja trouves en tete de liste (au moins `min_ready`), le reste continue en fond.
+    """
+    t0 = time.monotonic()
+    items = items[: limit + limit // 3]
+    keys = [_key(i["title"], i["artist"], i.get("mbid")) for i in items]
+    hits = await _hits(keys) if keys else {}
+    results = [_from_hit(hits.get(k)) for k in keys]
+    tasks: dict[asyncio.Task, int] = {}
+    seen_keys: dict[str, int] = {}
+    for idx, (i, k) in enumerate(zip(items, keys)):
+        if results[idx] is not ...:
+            continue
+        if k in seen_keys:  # meme morceau deux fois : une seule recherche
+            results[idx] = None
+            continue
+        seen_keys[k] = idx
+        tasks[asyncio.create_task(_search_store(k, i["title"], i["artist"], i.get("duration_ms"), i.get("mbid")))] = idx
+
+    def prefix() -> tuple[list[dict], bool]:
+        """Titres trouves en tete de liste, jusqu'au premier encore inconnu ; True si les `limit` sont connus."""
+        out, ids = [], set()
+        for r in results:
+            if r is ...:
+                return out, False
+            if r and r["id"] not in ids:
+                ids.add(r["id"])
+                out.append(r)
+                if len(out) >= limit:
+                    return out, True
+        return out, True
+
+    pending = set(tasks)
+    out, complete = prefix()
+    while pending and not complete:
+        timeout = None if budget is None else max(0.0, budget - (time.monotonic() - t0))
+        done, pending = await asyncio.wait(pending, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        for t in done:
+            results[tasks[t]] = t.result() if not t.cancelled() and not t.exception() else None
+        out, complete = prefix()
+        if not complete and budget is not None and time.monotonic() - t0 >= budget and len(out) >= min_ready:
+            break
+        if not done and budget is not None and time.monotonic() - t0 >= budget:
+            budget = None  # pas encore assez de titres : on attend la suite sans delai
+    for t in pending:
+        if complete:
+            t.cancel()  # plus utile : on epargne le Pi
+        else:
+            _background.add(t)
+            t.add_done_callback(_background.discard)
+            t.add_done_callback(lambda t: t.cancelled() or t.exception())
+    if len(tasks):
+        log.info("resolve_many : %d titres, %d en cache, %d cherches sur le Pi, %d rendus en %.1f s%s",
+                 len(items), len(items) - len(tasks), len(tasks) - (len(pending) if complete else 0), len(out),
+                 time.monotonic() - t0, "" if complete else f" ({len(pending)} continuent en fond)")
     return out[:limit]

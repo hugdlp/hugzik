@@ -7,14 +7,14 @@ import { config } from "./config.js";
 import * as library from "./library.js";
 import { fileStorage } from "./libraryFile.js";
 import { findVideoFor, radio, search, suggestions } from "./search.js";
-import { proxyStream, serveFile } from "./stream.js";
+import { audioHead, proxyStream, serveFile } from "./stream.js";
 import { langOf, msg, tr } from "./i18n.js";
 import { lyricsFor } from "./lyrics.js";
 import { flushStats, recap, recordListen, sanitizeListen, useStatsStorage } from "./stats.js";
 import { keepChannel, presentJob, startJob, systemInfo, type Channel } from "./system.js";
 import { refreshTools, type Tools } from "./tools.js";
 import { HttpError, VIDEO_ID } from "./types.js";
-import { downloadHd, pruneCache, resolveStreams } from "./ytdlp.js";
+import { downloadHd, pruneCache, resolveAudio, resolvedInfo, resolveStreams } from "./ytdlp.js";
 import { loudnessOf } from "./directAudio.js";
 
 function videoId(params: unknown): string {
@@ -62,26 +62,43 @@ export async function startServer(opts: StartOptions = {}): Promise<RunningServe
 
     // Jetons des potes : verifies aupres du cerveau, reponse gardee (10 min si bon, 1 min si refuse).
     const known = new Map<string, { ok: boolean; until: number }>();
+    // une seule question au cerveau par jeton a la fois (le lecteur envoie plusieurs requetes Range ensemble)
+    const checking = new Map<string, Promise<boolean>>();
+    const check = (t: string): Promise<boolean> => {
+      const inflight = checking.get(t);
+      if (inflight) return inflight;
+      const job = (async () => {
+        try {
+          const res = await fetch(config.authUrl, {
+            headers: { authorization: `Bearer ${t}` },
+            signal: AbortSignal.timeout(5000),
+          });
+          if (res.ok || res.status === 401 || res.status === 403) {
+            if (known.size > 500) known.clear();
+            known.set(t, { ok: res.ok, until: Date.now() + (res.ok ? 10 * 60_000 : 60_000) });
+            return res.ok;
+          }
+        } catch {
+          // cerveau injoignable : on garde la derniere reponse connue
+        }
+        return known.get(t)?.ok ?? false;
+      })().finally(() => checking.delete(t));
+      checking.set(t, job);
+      return job;
+    };
     const accepted = async (t: string | undefined): Promise<boolean> => {
       if (!t) return false;
       if (t === config.token) return true;
       if (!config.authUrl || t.length > 200) return false;
       const hit = known.get(t);
       if (hit && hit.until > Date.now()) return hit.ok;
-      try {
-        const res = await fetch(config.authUrl, {
-          headers: { authorization: `Bearer ${t}` },
-          signal: AbortSignal.timeout(5000),
-        });
-        if (res.ok || res.status === 401 || res.status === 403) {
-          if (known.size > 500) known.clear();
-          known.set(t, { ok: res.ok, until: Date.now() + (res.ok ? 10 * 60_000 : 60_000) });
-          return res.ok;
-        }
-      } catch {
-        // cerveau injoignable : on garde la derniere reponse connue
+      // Jeton deja accepte mais reponse de plus de 10 min : on laisse passer et on revalide en fond, la musique
+      // n'attend pas le cerveau (~0,3 s). Un compte supprime est coupe des la requete suivante.
+      if (hit?.ok) {
+        void check(t);
+        return true;
       }
-      return hit?.ok ?? false;
+      return check(t);
     };
 
     app.get("/connexion", async (req, reply) => {
@@ -221,7 +238,16 @@ export async function startServer(opts: StartOptions = {}): Promise<RunningServe
 
   /** Resolves stream URLs ahead of time so the next track starts instantly. */
   app.post("/api/prepare/:id", async (req) => {
-    const r = await resolveStreams(videoId(req.params));
+    const id = videoId(req.params);
+    // hugzik : en mode direct, plus de yt-dlp ici (7 a 10 s de processeur sur le Pi, mesure du 07/12/2026, pour une
+    // URL que le flux n'utilisait meme pas) : URL directe + debut du fichier en memoire, le titre demarre sans attendre
+    // googlevideo. `?full=1` garde la resolution complete yt-dlp (video SD de l'app web).
+    if (config.directAudioFirst && (req.query as { full?: string }).full !== "1") {
+      await resolveAudio(id);
+      await audioHead(id);
+      return { id, ...resolvedInfo(id) };
+    }
+    const r = await resolveStreams(id);
     return { id: r.id, title: r.title, duration: r.duration, hasSdVideo: !!r.video };
   });
 

@@ -27,7 +27,10 @@ export function currentToken(): string | null {
 }
 
 export class BrainError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
     super(message);
   }
 }
@@ -120,7 +123,9 @@ export async function radio(prompt: string, mode: DiscoveryMode): Promise<Track[
   return (await call<{ tracks: Track[] }>(`/radio?prompt=${encodeURIComponent(prompt)}&mode=${mode}`)).tracks;
 }
 export async function similarArtists(name: string): Promise<{ name: string; mbid: string }[]> {
-  return (await call<{ artists: { name: string; mbid: string }[] }>(`/similar-artists?name=${encodeURIComponent(name)}`)).artists;
+  return (
+    await call<{ artists: { name: string; mbid: string }[] }>(`/similar-artists?name=${encodeURIComponent(name)}`)
+  ).artists;
 }
 
 /** Prompt LB Radio pour un artiste (les parentheses delimitent le nom). */
@@ -146,6 +151,8 @@ export type GenrePage = GenreRef & {
   albums: AlbumRef[];
   deeper: AlbumRef[];
   artists: string[];
+  /** building : page partielle, le reste arrive (redemander toutes les 2-3 s) */
+  status?: 'ready' | 'building';
 };
 export type FriendRating = { name: string; rating: number };
 export type Ratings = { myRating: number | null; average: number | null; friends: FriendRating[] };
@@ -158,17 +165,29 @@ export type RecordPage = AlbumRef &
     country: string | null;
     listeners: number;
     holes: { title: string; items: AlbumRef[] }[];
+    /** building : les « terriers » (holes) arrivent encore */
+    status?: 'ready' | 'building';
   };
-export type ChartEntry = AlbumRef & { average: number; votes: number; myRating: number | null; ratings: FriendRating[] };
+export type ChartEntry = AlbumRef & {
+  average: number;
+  votes: number;
+  myRating: number | null;
+  ratings: FriendRating[];
+};
 
 export const genres = () => call<{ genres: GenreRef[]; mine: GenreRef[] }>('/genres');
 export const genrePage = (mbid: string) => call<GenrePage>(`/genres/${mbid}`);
 export const recordPage = (mbid: string) => call<RecordPage>(`/albums/${mbid}`);
-export const recordYoutubeAlbum = async (mbid: string) => (await call<{ album: string | null }>(`/albums/${mbid}/youtube`)).album;
+export const recordYoutubeAlbum = async (mbid: string) =>
+  (await call<{ album: string | null }>(`/albums/${mbid}/youtube`)).album;
 /** `rating` en demi-etoiles (1 a 10), null pour retirer la note. */
 export const rateRecord = (mbid: string, rating: number | null) =>
   call<Ratings>(`/albums/${mbid}/rating`, { method: 'PUT', body: { rating } });
-export async function charts(params: { who: 'friends' | 'me'; decade?: number; genre?: string }): Promise<ChartEntry[]> {
+export async function charts(params: {
+  who: 'friends' | 'me';
+  decade?: number;
+  genre?: string;
+}): Promise<ChartEntry[]> {
   const q = new URLSearchParams({ who: params.who });
   if (params.decade) q.set('decade', String(params.decade));
   if (params.genre) q.set('genre', params.genre);
@@ -177,7 +196,19 @@ export async function charts(params: { who: 'friends' | 'me'; decade?: number; g
 
 // ---------- mixes et daylist (brique 4) ----------
 
-export type Mix = { id: string; title: string; subtitle: string; tags: string[]; tracks: Track[]; endsAt?: string };
+export type Mix = {
+  id: string;
+  title: string;
+  subtitle: string;
+  tags?: string[];
+  tracks: Track[];
+  endsAt?: string;
+  /** mix de l'accueil : sorte, artistes, photo de l'artiste en tete et des suivants (avant d'avoir les titres) */
+  kind?: 'daily' | 'artist' | 'genre';
+  artists?: string[];
+  image?: string | null;
+  covers?: string[];
+};
 type Building = { status: 'ready' | 'building' | 'error'; reason?: string };
 
 export const mixes = () => call<Building & { mixes?: Mix[] }>('/mixes');
@@ -185,9 +216,58 @@ export function daylist() {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Paris';
   return call<Building & { daylist?: Mix | null }>(`/daylist?tz=${encodeURIComponent(tz)}`);
 }
-/** Un mix (ou la daylist) par son id, pour sa page. */
+
+// ---------- accueil facon Spotify : tes gouts, Daily Mix, mix par artiste et par genre ----------
+
+export type TasteArtist = { name: string; artistId: string | null; thumb: string | null };
+export type Home = Building & {
+  /** peu d'ecoutes et moins de 3 artistes choisis : on propose l'ecran « Tes artistes » */
+  needsTaste: boolean;
+  taste: number;
+  history: number;
+  dailyMixes?: Mix[];
+  artistMixes?: Mix[];
+  genreMixes?: Mix[];
+  artists?: TasteArtist[];
+};
+
+const withoutTracks = (m: Mix): Mix => ({ ...m, tracks: m.tracks ?? [] });
+
+export async function home(): Promise<Home> {
+  const h = await call<Home>('/home');
+  return {
+    ...h,
+    dailyMixes: h.dailyMixes?.map(withoutTracks),
+    artistMixes: h.artistMixes?.map(withoutTracks),
+    genreMixes: h.genreMixes?.map(withoutTracks),
+  };
+}
+export const homeMix = (id: string) => call<Building & { mix?: Mix | null }>(`/home/mixes/${encodeURIComponent(id)}`);
+export const taste = () => call<{ artists: TasteArtist[]; min: number }>('/taste');
+export const setTaste = (artists: TasteArtist[]) =>
+  call<{ artists: TasteArtist[] }>('/taste', { method: 'PUT', body: { artists } });
+export async function tasteSuggestions(seed: string | null, exclude: string[]): Promise<TasteArtist[]> {
+  const q = new URLSearchParams({ exclude: exclude.join('|') });
+  if (seed) q.set('seed', seed);
+  return (await call<{ artists: TasteArtist[] }>(`/taste/suggestions?${q}`)).artists;
+}
+
+const isHomeMix = (id: string) => /^(daily|artist|genre)-/.test(id);
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Un mix (ou la daylist) par son id, pour sa page. Les mix de l'accueil se construisent a l'ouverture. */
 export async function mixById(id: string): Promise<Mix | null> {
   if (id === 'daylist') return (await daylist()).daylist ?? null;
+  if (isHomeMix(id)) {
+    // premiere ouverture du jour : le cerveau cherche les titres (quelques secondes), on redemande
+    for (let i = 0; i < 20; i++) {
+      const r = await homeMix(id);
+      if (r.status === 'ready') return r.mix ?? null;
+      if (r.status === 'error') throw new BrainError(503, 'mix indisponible, réessaie dans un moment');
+      await wait(3000);
+    }
+    throw new BrainError(504, 'le mix met trop de temps à se préparer');
+  }
   return (await mixes()).mixes?.find((m) => m.id === id) ?? null;
 }
 

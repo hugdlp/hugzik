@@ -29,6 +29,109 @@ function holdDeadline(fmt: StreamFormat): number {
   return Math.min(Math.max(now + HOLD_MIN_MS, announced), now + HOLD_MAX_MS);
 }
 
+// hugzik : debut de chaque fichier audio garde en memoire, rempli par /api/prepare ou par la premiere requete du
+// lecteur (iOS demande d'abord bytes=0-1, puis le fichier). Le lecteur recoit ses premiers octets sans attendre
+// googlevideo (0,3 a 2 s depuis le Pi, mesure du 07/12/2026) ; la suite est demandee a googlevideo des la requete et
+// arrive pendant qu'il lit ce debut (~16 s de son a 128 kb/s). Garde 10 min : le watchdog (toutes les 15 min)
+// interroge donc toujours vraiment googlevideo.
+const HEAD_BYTES = 256 * 1024;
+const HEAD_TTL_MS = 10 * 60_000;
+const HEADS_MAX = 40;
+
+interface AudioHead {
+  buf: Buffer;
+  total: number;
+  mime: string;
+  url: string;
+  headers: Record<string, string>;
+}
+
+const heads = new Map<string, { job: Promise<AudioHead | null>; until: number }>();
+
+/** Rejette si le titre ne se resout pas (meme erreur que le chemin normal) ; null si googlevideo ne sert pas. */
+async function fetchHead(id: string): Promise<AudioHead | null> {
+  const fmt = await resolveAudio(id);
+  return downloadHead(fmt).catch(() => null);
+}
+
+async function downloadHead(fmt: StreamFormat): Promise<AudioHead | null> {
+  const deadline = holdDeadline(fmt);
+  const get = () =>
+    fetch(fmt.url, { headers: { ...fmt.headers, Range: `bytes=0-${HEAD_BYTES - 1}` }, signal: AbortSignal.timeout(20_000) });
+  let res = await get();
+  while (res.status === 403 && Date.now() < deadline) {
+    await res.body?.cancel();
+    await sleep(HOLD_POLL_MS);
+    res = await get();
+  }
+  const total = Number(/\/(\d+)\s*$/.exec(res.headers.get("content-range") ?? "")?.[1]);
+  if (res.status !== 206 || !total) {
+    await res.body?.cancel();
+    return null;
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length !== Math.min(HEAD_BYTES, total)) return null;
+  return { buf, total, mime: fmt.mime, url: fmt.url, headers: fmt.headers };
+}
+
+/** hugzik : le debut du fichier audio (memoire, ou demande a googlevideo une seule fois). Null si indisponible. */
+export function audioHead(id: string): Promise<AudioHead | null> {
+  const known = heads.get(id);
+  if (known && known.until > Date.now()) return known.job;
+  const job = fetchHead(id);
+  const entry = { job, until: Date.now() + HEAD_TTL_MS };
+  heads.delete(id);
+  if (heads.size >= HEADS_MAX) heads.delete(heads.keys().next().value!);
+  heads.set(id, entry);
+  // un echec n'est pas garde : la requete suivante passe par le chemin normal et reessaie
+  const forget = () => {
+    if (heads.get(id) === entry) heads.delete(id);
+  };
+  job.then((h) => !h && forget(), forget);
+  return job;
+}
+
+/** hugzik : sert une requete Range qui commence dans le debut garde en memoire ; null = chemin normal. */
+async function serveFromHead(req: FastifyRequest, reply: FastifyReply, id: string, signal: AbortSignal) {
+  const m = typeof req.headers.range === "string" ? /^bytes=(\d+)-(\d*)$/.exec(req.headers.range.trim()) : null;
+  if (!m || Number(m[1]) >= HEAD_BYTES) return null;
+  const head = await audioHead(id);
+  const start = Number(m[1]);
+  if (!head || start >= head.buf.length) return null;
+  const end = Math.min(m[2] ? Number(m[2]) : head.total - 1, head.total - 1);
+  if (end < start) return null;
+
+  // La suite est demandee tout de suite, en parallele de l'envoi du debut.
+  const rest =
+    end >= head.buf.length
+      ? fetch(head.url, { headers: { ...head.headers, Range: `bytes=${head.buf.length}-${end}` }, signal })
+      : null;
+  rest?.catch(() => {}); // rejet lu plus bas ; evite un rejet non gere si le lecteur coupe avant
+  const first = head.buf.subarray(start, Math.min(end + 1, head.buf.length));
+  async function* bytes() {
+    yield first;
+    if (!rest) return;
+    const res = await rest;
+    if (res.status !== 206 || !res.body) {
+      await res.body?.cancel();
+      heads.delete(id);
+      // la connexion est coupee : le lecteur redemande la suite, par le chemin normal (qui sait reessayer)
+      throw new Error(`googlevideo ${res.status} after the cached head`);
+    }
+    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) yield chunk;
+  }
+
+  reply.code(206);
+  reply.header("content-type", head.mime);
+  reply.header("cache-control", "no-store");
+  reply.header("accept-ranges", "bytes");
+  reply.header("content-range", `bytes ${start}-${end}/${head.total}`);
+  reply.header("content-length", end - start + 1);
+  const body = Readable.from(bytes(), { objectMode: false });
+  body.on("error", () => body.destroy());
+  return reply.send(body);
+}
+
 /**
  * Proxies a googlevideo stream, forwarding Range so the browser can seek natively.
  * googlevideo URLs are bound to the IP that resolved them, so the bytes must flow through this server.
@@ -48,6 +151,11 @@ export async function proxyStream(req: FastifyRequest, reply: FastifyReply, id: 
   reply.raw.on("close", () => {
     if (!reply.raw.writableFinished) controller.abort();
   });
+
+  if (kind === "audio") {
+    const served = await serveFromHead(req, reply, id, controller.signal);
+    if (served) return served;
+  }
 
   const request = async (fmt: StreamFormat) => {
     const headers: Record<string, string> = { ...fmt.headers };

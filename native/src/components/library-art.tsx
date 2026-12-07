@@ -67,10 +67,9 @@ export function InitialArt({ name, size = 64 }: { name: string; size?: number })
 
 /** Mosaique des 4 premieres pochettes d'un mix, ou sa couleur s'il en manque. */
 export function MixArt({ mix, size = 64, hero }: { mix: Mix; size?: number; hero?: boolean }) {
-  const covers = mix.tracks
-    .map(cover)
-    .filter((c): c is string => !!c)
-    .slice(0, 4);
+  const fromTracks = mix.tracks.map(cover).filter((c): c is string => !!c);
+  // mix de l'accueil : la photo de l'artiste en tete, comme les pochettes de Spotify
+  const covers = mix.image ? [mix.image] : fromTracks.slice(0, 4);
   const half = size / 2;
   return (
     <Lift hero={hero} radius={Radius.sm}>

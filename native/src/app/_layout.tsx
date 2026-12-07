@@ -39,6 +39,7 @@ export default function RootLayout() {
               <Stack.Screen name="sound/[id]" />
               <Stack.Screen name="path" />
               <Stack.Screen name="friends" />
+              <Stack.Screen name="taste" options={{ presentation: 'fullScreenModal' }} />
             </Stack>
             <BottomChrome />
             <StatusBar style="light" />

@@ -12,16 +12,23 @@ import asyncio
 import hashlib
 import logging
 import re
+import time
 from difflib import SequenceMatcher
+
+import httpx
 
 from . import musike
 from .db import pool
-from .sources import DAY, LABELS, album_popularity, cached, cover, mb, sparql
+from .sources import (DAY, LABELS, album_popularity, build, cached, cover, mb, peek, sparql, wd_claims, wd_entities,
+                      wd_label, wd_search)
 
 log = logging.getLogger("brain.explore")
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 # pas de singles, EP ni compilations dans le canon
 NOT_SINGLE = "FILTER NOT EXISTS { ?a wdt:P31 ?t . VALUES ?t { wd:Q134556 wd:Q169930 wd:Q222910 } }"
+# Blazegraph garde l'ordre ecrit des motifs (le plus selectif d'abord) au lieu de partir de tous les albums :
+# canon du rock 60 s (504) -> 3 s, artistes du shoegaze 37 s -> 0,5 s, « membres ailleurs » 504 -> 4 s
+NO_OPT = 'hint:Query hint:optimizer "None".'
 
 
 def _card(mbid: str, title: str, artist: str = "", year=None, why: str | None = None) -> dict:
@@ -59,69 +66,196 @@ async def genre_index() -> list[dict]:
     return await cached("mb:genres", 30 * DAY, fetch)
 
 
+_genre_names: dict[str, str] = {}
+
+
 async def _genre_name(mbid: str) -> str | None:
-    return next((g["name"] for g in await genre_index() if g["mbid"] == mbid), None)
+    if mbid not in _genre_names:  # liste gardee en memoire (2 230 genres), relue si un genre manque
+        _genre_names.update({g["mbid"]: g["name"] for g in await genre_index()})
+    return _genre_names.get(mbid)
+
+
+GENRE_TTL = 30 * DAY  # un genre bouge peu : perime, il est servi tout de suite et refait en tache de fond
+RETRY_INCOMPLETE = 3600  # page construite alors qu'une source etait en panne : refaite au bout d'une heure
+FIRST_WAIT = 4.0  # secondes d'attente avant de repondre avec une page partielle (status building)
+_genre_partial: dict[str, dict] = {}
+
+
+def _canon_queries(qid: str) -> tuple[str, str]:
+    """Canon (albums les plus cites) et artistes du genre : libelles cherches apres le LIMIT, ordre des motifs impose."""
+    albums = f"""SELECT ?a ?aLabel ?artLabel ?date ?rg ?links WHERE {{
+      {{ SELECT ?a ?rg ?links WHERE {{ {NO_OPT} ?a wdt:P136 wd:{qid}. ?a wdt:P436 ?rg. ?a wikibase:sitelinks ?links. {NOT_SINGLE} }}
+         ORDER BY DESC(?links) LIMIT 120 }}
+      OPTIONAL {{ ?a wdt:P175 ?art }} OPTIONAL {{ ?a wdt:P577 ?date }} {LABELS}
+    }} ORDER BY DESC(?links)"""
+    artists = f"""SELECT ?x ?xLabel ?links WHERE {{
+      {{ SELECT DISTINCT ?x ?links WHERE {{ {NO_OPT} ?x wdt:P136 wd:{qid}. ?x wdt:P434 ?mb. ?x wikibase:sitelinks ?links. }}
+         ORDER BY DESC(?links) LIMIT 30 }} {LABELS}
+    }} ORDER BY DESC(?links)"""
+    return albums, artists
+
+
+async def _genre_identity(mbid: str) -> dict:
+    """Element Wikidata du genre, description, parents / enfants, par l'API classique (~1 s ; SPARQL : 5 a 20 s)."""
+    qids = await wd_search(f"haswbstatement:P8052={mbid}", 1)
+    if not qids:
+        return {"qid": None}
+    qid = qids[0]
+    ents, kids = await asyncio.gather(
+        wd_entities([qid]), wd_search(f"haswbstatement:P279={qid} haswbstatement:P8052", 200)
+    )
+    ent = ents.get(qid) or {}
+    parents = wd_claims(ent, "P279")
+    rel = await wd_entities(parents + kids, "labels|claims") if parents or kids else {}
+
+    def ref(q: str) -> dict | None:
+        e = rel.get(q) or {}
+        mb_ids = [m for m in wd_claims(e, "P8052") if isinstance(m, str) and UUID.match(m)]
+        return {"mbid": mb_ids[0], "name": wd_label(e, q)} if mb_ids else None
+
+    return {
+        "qid": qid,
+        "label": wd_label(ent, qid),
+        "description": ((ent.get("descriptions") or {}).get("fr") or {}).get("value", ""),
+        "parents": _dedupe_genres([r for r in map(ref, parents) if r]),
+        "children": _dedupe_genres([r for r in map(ref, kids) if r]),
+    }
+
+
+async def _genre_deeper(name: str, urgent: bool) -> list[dict]:
+    """« Plus profond » : albums tagues dans MusicBrainz (une recherche), avec leurs auditeurs ListenBrainz."""
+    found = await mb("/release-group", urgent=urgent, query=f'tag:"{name}" AND primarytype:album AND status:official', limit=100)
+    cards = _dedupe(
+        [
+            _card(r["id"], r["title"], (r.get("artist-credit") or [{}])[0].get("name", ""), _year(r.get("first-release-date")))
+            for r in found.get("release-groups", [])
+            if not r.get("secondary-types")  # pas de live / compilations
+        ]
+    )
+    listeners = await album_popularity([c["mbid"] for c in cards])
+    for c in cards:
+        c["listeners"] = listeners.get(c["mbid"], 0)
+    return [c for c in sorted(cards, key=lambda c: -c["listeners"]) if c["listeners"] > 0]
+
+
+async def _build_genre(mbid: str, name: str, partial: dict, urgent: bool) -> dict:
+    """Identite Wikidata et « plus profond » MusicBrainz en parallele, puis le canon (SPARQL, lent).
+    `partial` se remplit au fur et a mesure : c'est ce que voit l'app pendant la construction."""
+    incomplete = False
+
+    async def identity() -> dict:
+        nonlocal incomplete
+        try:
+            ident = await _genre_identity(mbid)
+        except Exception as e:
+            log.warning("genre %s, Wikidata : %s", name, e)
+            incomplete = True
+            return {"qid": None}
+        finally:
+            partial["_identity"] = True
+        if ident["qid"]:
+            partial.update(
+                name=ident["label"] if not ident["label"].startswith("Q") else name,
+                description=ident["description"], parents=ident["parents"], children=ident["children"],
+            )
+        return ident
+
+    async def deeper() -> list[dict]:
+        nonlocal incomplete
+        try:
+            cards = await _genre_deeper(name, urgent)
+        except Exception as e:
+            log.warning("genre %s, MusicBrainz : %s", name, e)
+            incomplete = True
+            return []
+        finally:
+            partial["_deeper"] = True
+        partial["deeper"] = cards[:60]
+        return cards
+
+    async def canon_of(query: str) -> list[dict]:
+        rows = await sparql(query)
+        cards = _dedupe([_card(r["rg"], r["aLabel"], r.get("artLabel", ""), _year(r.get("date"))) for r in rows])
+        listeners = await album_popularity([c["mbid"] for c in cards])
+        for c in cards:
+            c["listeners"] = listeners.get(c["mbid"], 0)
+        partial["albums"] = cards
+        return cards
+
+    deeper_task = asyncio.create_task(deeper())
+    ident = await identity()
+    canon, artists = [], []
+    if ident["qid"]:
+        albums_q, artists_q = _canon_queries(ident["qid"])
+        found = await asyncio.gather(canon_of(albums_q), sparql(artists_q), return_exceptions=True)
+        for f in found:
+            if isinstance(f, Exception):
+                log.warning("genre %s, canon : %s", name, f)
+                incomplete = True
+        canon = found[0] if isinstance(found[0], list) else []
+        if isinstance(found[1], list):
+            artists = list(dict.fromkeys(r["xLabel"] for r in found[1] if not r["xLabel"].startswith("Q")))
+    in_canon = {c["mbid"] for c in canon}
+    deeper_cards = [c for c in await deeper_task if c["mbid"] not in in_canon][:60]
+    if incomplete and not ident["qid"] and not deeper_cards:
+        raise httpx.HTTPError(f"genre {name} : sources indisponibles")
+    page = {
+        "mbid": mbid,
+        "name": partial.get("name", name),
+        "description": ident.get("description", ""),
+        "parents": ident.get("parents", []),
+        "children": ident.get("children", []),
+        "albums": canon,
+        "deeper": deeper_cards,
+        "artists": artists,
+    }
+    if incomplete:
+        page["incomplete"] = True  # interne : refaite plus tot (RETRY_INCOMPLETE), jamais renvoye a l'app
+    return page
+
+
+def _start_genre(mbid: str, name: str, urgent: bool = True) -> asyncio.Task:
+    key = f"genre:{mbid}"
+    partial = _genre_partial.setdefault(mbid, {})
+    task = build(key, lambda: _build_genre(mbid, name, partial, urgent))
+    task.add_done_callback(lambda _: _genre_partial.pop(mbid, None))
+    return task
+
+
+def _public(page: dict, status: str = "ready") -> dict:
+    return {**{k: v for k, v in page.items() if k != "incomplete"}, "status": status}
+
+
+def _stale(page: dict, age: float, ttl: int) -> bool:
+    return age > ttl or (bool(page.get("incomplete")) and age > RETRY_INCOMPLETE)
 
 
 async def genre_page(mbid: str) -> dict:
-    async def fetch():
-        name = await _genre_name(mbid)
-        if not name:
-            return {}
-        item = await sparql(
-            f'SELECT ?g ?gLabel ?desc WHERE {{ ?g wdt:P8052 "{mbid}". '
-            f'OPTIONAL {{ ?g schema:description ?desc FILTER(lang(?desc) = "fr") }} {LABELS} }} LIMIT 1'
-        )
-        qid = item[0]["g"] if item else None
-        parents, children, canon, artists = [], [], [], []
-        if qid:
-            rel, albums, arts = await asyncio.gather(
-                sparql(
-                    f"""SELECT ?x ?xLabel ?mb ?rel WHERE {{
-                      {{ wd:{qid} wdt:P279 ?x. BIND("parent" AS ?rel) }} UNION {{ ?x wdt:P279 wd:{qid}. BIND("child" AS ?rel) }}
-                      ?x wdt:P8052 ?mb. {LABELS} }}"""
-                ),
-                sparql(
-                    f"""SELECT ?a ?aLabel ?artLabel ?date ?rg ?links WHERE {{
-                      ?a wdt:P136 wd:{qid}; wdt:P436 ?rg; wikibase:sitelinks ?links. {NOT_SINGLE}
-                      OPTIONAL {{ ?a wdt:P175 ?art }} OPTIONAL {{ ?a wdt:P577 ?date }} {LABELS}
-                    }} ORDER BY DESC(?links) LIMIT 120"""
-                ),
-                sparql(
-                    f"""SELECT ?x ?xLabel ?links WHERE {{ ?x wdt:P136 wd:{qid}; wdt:P434 ?mb; wikibase:sitelinks ?links. {LABELS} }}
-                    ORDER BY DESC(?links) LIMIT 30"""
-                ),
-            )
-            for r in rel:
-                (parents if r["rel"] == "parent" else children).append({"mbid": r["mb"], "name": r["xLabel"]})
-            canon = _dedupe([_card(r["rg"], r["aLabel"], r.get("artLabel", ""), _year(r.get("date"))) for r in albums])
-            artists = list(dict.fromkeys(r["xLabel"] for r in arts if not r["xLabel"].startswith("Q")))
-        # « plus profond » : albums tagues dans MusicBrainz, hors canon
-        found = await mb("/release-group", query=f'tag:"{name}" AND primarytype:album AND status:official', limit=100)
-        deeper = _dedupe(
-            [
-                _card(r["id"], r["title"], (r.get("artist-credit") or [{}])[0].get("name", ""), _year(r.get("first-release-date")))
-                for r in found.get("release-groups", [])
-                if not r.get("secondary-types")  # pas de live / compilations
-            ],
-            {c["mbid"] for c in canon},
-        )
-        listeners = await album_popularity([c["mbid"] for c in canon + deeper])
-        for c in canon + deeper:
-            c["listeners"] = listeners.get(c["mbid"], 0)
-        deeper = [c for c in sorted(deeper, key=lambda c: -c["listeners"]) if c["listeners"] > 0][:60]
-        return {
-            "mbid": mbid,
-            "name": item[0]["gLabel"] if item and not item[0]["gLabel"].startswith("Q") else name,
-            "description": item[0].get("desc", "") if item else "",
-            "parents": _dedupe_genres(parents),
-            "children": _dedupe_genres(children),
-            "albums": canon,
-            "deeper": deeper,
-            "artists": artists,
-        }
-
-    return await cached(f"genre:{mbid}", 7 * DAY, fetch)
+    """Page du genre. Premiere ouverture : si elle n'est pas prete en FIRST_WAIT s, reponse partielle
+    `status: building` (ce qui est deja arrive), l'app redemande ; sinon `status: ready`."""
+    key = f"genre:{mbid}"
+    hit = await peek(key)
+    if hit and hit[0]:
+        page, age = hit
+        if _stale(page, age, GENRE_TTL):
+            name = await _genre_name(mbid)
+            if name:
+                _start_genre(mbid, name, urgent=False)
+        return _public(page)
+    name = await _genre_name(mbid)
+    if not name:
+        return {}
+    task = _start_genre(mbid, name)
+    partial = _genre_partial.get(mbid, {})
+    # on attend la page entiere, ou au moins la premiere vague (Wikidata + MusicBrainz, ~1-2 s), FIRST_WAIT s maximum
+    deadline = time.monotonic() + FIRST_WAIT
+    while not task.done() and time.monotonic() < deadline and not (partial.get("_identity") and partial.get("_deeper")):
+        await asyncio.wait({task}, timeout=0.25)
+    if task.done():
+        return _public(task.result())  # leve l'erreur de construction s'il y en a une
+    skeleton = {"mbid": mbid, "name": name, "description": "", "parents": [], "children": [], "albums": [],
+                "deeper": [], "artists": []}
+    return {**skeleton, **{k: v for k, v in partial.items() if not k.startswith("_")}, "status": "building"}
 
 
 def _dedupe_genres(gs: list[dict]) -> list[dict]:
@@ -180,9 +314,15 @@ async def my_genres(user_id: int, limit: int = 16) -> list[dict]:
 
 # ---------- fiche album ----------
 
+ALBUM_TTL = 90 * DAY  # fiche MusicBrainz (titre, annee, label) : ne bouge quasiment plus
+HOLES_TTL = 30 * DAY
+HOLE_TIMEOUT = 30  # une requete de terrier plus lente est abandonnee (refaite une heure plus tard)
+_holes_partial: dict[str, list] = {}
+
+
 async def _album_core(mbid: str) -> dict:
     async def fetch():
-        rg = await mb(f"/release-group/{mbid}", inc="artist-credits genres releases")
+        rg = await mb(f"/release-group/{mbid}", urgent=True, inc="artist-credits genres releases")
         if not rg:
             return {}
         credit = rg.get("artist-credit") or []
@@ -192,7 +332,7 @@ async def _album_core(mbid: str) -> dict:
         )
         label, country = None, None
         if releases:
-            rel = await mb(f"/release/{releases[0]['id']}", inc="labels")
+            rel = await mb(f"/release/{releases[0]['id']}", urgent=True, inc="labels")
             label = next((li["label"]["name"] for li in rel.get("label-info", []) if li.get("label")), None)
             country = rel.get("country")
         return {
@@ -208,78 +348,121 @@ async def _album_core(mbid: str) -> dict:
             "cover": cover(mbid),
         }
 
-    return await cached(f"album:{mbid}", 30 * DAY, fetch)
+    return await cached(f"album:{mbid}", ALBUM_TTL, fetch)
 
 
-async def _holes(mbid: str, year: int | None) -> list[dict]:
-    async def fetch():
-        info = await sparql(
-            f"""SELECT ?a ?prod ?prodLabel ?label ?labelLabel ?art ?artLabel ?genre ?genreLabel WHERE {{
-              ?a wdt:P436 "{mbid}".
-              OPTIONAL {{ ?a wdt:P162 ?prod }} OPTIONAL {{ ?a wdt:P264 ?label }} OPTIONAL {{ ?a wdt:P175 ?art }}
-              OPTIONAL {{ ?a wdt:P136 ?genre }} {LABELS} }} LIMIT 60"""
-        )
-        if not info:
-            return []
-        qid = info[0]["a"]
-        pick = lambda k: list(dict.fromkeys((r[k], r[k + "Label"]) for r in info if r.get(k)))  # noqa: E731
-        prods, labels, arts, genres = pick("prod"), pick("label"), pick("art"), pick("genre")
-        album_cols = "?a ?aLabel ?artLabel ?date ?rg ?links"
-        album_tail = f"?a wdt:P436 ?rg; wikibase:sitelinks ?links. OPTIONAL {{ ?a wdt:P175 ?art }} OPTIONAL {{ ?a wdt:P577 ?date }} FILTER(?a != wd:{qid}) {NOT_SINGLE} {LABELS}"
-        jobs: list[tuple[str, str, str]] = []  # (titre, requete, pourquoi par defaut)
-        for p, pl in prods[:2]:
-            jobs.append((f"Produit par {pl}", f"SELECT {album_cols} WHERE {{ ?a wdt:P162 wd:{p}. {album_tail} }} ORDER BY DESC(?links) LIMIT 10", f"produit par {pl}"))
-        art_ids = " ".join(f"wd:{a}" for a, _ in arts)
-        for lab, ll in labels[:1]:
-            era = f"FILTER(YEAR(?date) >= {year - 4} && YEAR(?date) <= {year + 4})" if year else ""
-            not_same = f"FILTER NOT EXISTS {{ VALUES ?same {{ {art_ids} }} ?a wdt:P175 ?same }}" if art_ids else ""
-            jobs.append((f"Même label : {ll}", f"SELECT {album_cols} WHERE {{ ?a wdt:P264 wd:{lab}; wdt:P577 ?date. {era} {not_same} {album_tail} }} ORDER BY DESC(?links) LIMIT 10", f"sur {ll}" + (" à la même époque" if year else "")))
-        if year:
-            for g, gl in genres[:2]:
-                jobs.append((f"{gl.capitalize()}, {year}", f"SELECT {album_cols} WHERE {{ ?a wdt:P136 wd:{g}; wdt:P577 ?date. FILTER(YEAR(?date) = {year}) {album_tail} }} ORDER BY DESC(?links) LIMIT 10", f"{gl} sorti en {year}"))
-        tasks = [sparql(q) for _, q, _ in jobs]
-        # les membres et leurs autres groupes (ou les groupes de l'artiste solo)
-        members_q = None
-        if arts:
-            a0 = arts[0][0]
-            members_q = f"""SELECT ?m ?mLabel ?g ?gLabel ?a ?aLabel ?date ?rg ?links WHERE {{
-                {{ wd:{a0} wdt:P527 ?m. }} UNION {{ BIND(wd:{a0} AS ?m) }}
-                {{ ?g wdt:P527 ?m. }} UNION {{ ?m wdt:P463 ?g. }}
-                FILTER(?g != wd:{a0})
-                ?a wdt:P175 ?g; wdt:P436 ?rg; wikibase:sitelinks ?links. {NOT_SINGLE} OPTIONAL {{ ?a wdt:P577 ?date }} {LABELS}
-              }} ORDER BY DESC(?links) LIMIT 80"""
-            tasks.append(sparql(members_q))
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-        holes = []
-        for (title, _, why), rows in zip(jobs, results):
-            if isinstance(rows, Exception):
+async def _album_entity(mbid: str) -> dict | None:
+    """Album Wikidata (P436 = release group) et ses producteurs, labels, artistes, genres avec libelles.
+    API classique : ~1 s, la ou la requete SPARQL equivalente prenait 8 a 13 s."""
+    qids = await wd_search(f"haswbstatement:P436={mbid}", 1)
+    if not qids:
+        return None
+    qid = qids[0]
+    ent = (await wd_entities([qid], "claims")).get(qid) or {}
+    props = {k: [v for v in wd_claims(ent, p) if isinstance(v, str) and v.startswith("Q")]
+             for k, p in (("prod", "P162"), ("label", "P264"), ("art", "P175"), ("genre", "P136"))}
+    labels = await wd_entities([q for vs in props.values() for q in vs], "labels")
+    return {"qid": qid, **{k: [(q, wd_label(labels.get(q) or {}, q)) for q in dict.fromkeys(vs)] for k, vs in props.items()}}
+
+
+def _hole_query(core: str, qid: str, limit: int = 10) -> str:
+    """Albums notoires qui verifient `core` ; libelles cherches apres le LIMIT (bien plus rapide)."""
+    return f"""SELECT ?a ?aLabel ?artLabel ?date ?rg ?links WHERE {{
+      {{ SELECT DISTINCT ?a ?rg ?links WHERE {{ {NO_OPT} {core} ?a wdt:P436 ?rg. ?a wikibase:sitelinks ?links.
+         FILTER(?a != wd:{qid}) {NOT_SINGLE} }} ORDER BY DESC(?links) LIMIT {limit} }}
+      OPTIONAL {{ ?a wdt:P175 ?art }} OPTIONAL {{ ?a wdt:P577 ?date }} {LABELS}
+    }} ORDER BY DESC(?links)"""
+
+
+async def _build_holes(mbid: str, core_task: asyncio.Future, partial: list) -> dict:
+    info = await _album_entity(mbid)
+    if not info:
+        return {"holes": []}
+    year = (await core_task or {}).get("year")
+    qid, prods, labels, arts, genres = info["qid"], info["prod"], info["label"], info["art"], info["genre"]
+    jobs: list[tuple[str, str, str]] = []  # (titre, requete, pourquoi)
+    for p, pl in prods[:2]:
+        jobs.append((f"Produit par {pl}", _hole_query(f"?a wdt:P162 wd:{p}.", qid), f"produit par {pl}"))
+    art_ids = " ".join(f"wd:{a}" for a, _ in arts)
+    for lab, ll in labels[:1]:
+        era = f"FILTER(YEAR(?d0) >= {year - 4} && YEAR(?d0) <= {year + 4})" if year else ""
+        not_same = f"FILTER NOT EXISTS {{ VALUES ?same {{ {art_ids} }} ?a wdt:P175 ?same }}" if art_ids else ""
+        jobs.append((f"Même label : {ll}", _hole_query(f"?a wdt:P264 wd:{lab}; wdt:P577 ?d0. {era} {not_same}", qid),
+                     f"sur {ll}" + (" à la même époque" if year else "")))
+    if year:
+        for g, gl in genres[:2]:
+            jobs.append((f"{gl.capitalize()}, {year}", _hole_query(f"?a wdt:P136 wd:{g}; wdt:P577 ?d0. FILTER(YEAR(?d0) = {year})", qid),
+                         f"{gl} sorti en {year}"))
+    # les membres et leurs autres groupes (ou les groupes de l'artiste solo)
+    members_q = None
+    if arts:
+        a0 = arts[0][0]
+        members_q = f"""SELECT ?m ?mLabel ?g ?gLabel ?a ?aLabel ?date ?rg ?links WHERE {{
+            {{ SELECT DISTINCT ?m ?g ?a ?rg ?links WHERE {{ {NO_OPT}
+               {{ wd:{a0} wdt:P527 ?m. }} UNION {{ BIND(wd:{a0} AS ?m) }}
+               {{ ?g wdt:P527 ?m. }} UNION {{ ?m wdt:P463 ?g. }}
+               FILTER(?g != wd:{a0})
+               ?a wdt:P175 ?g. ?a wdt:P436 ?rg. ?a wikibase:sitelinks ?links. {NOT_SINGLE}
+            }} ORDER BY DESC(?links) LIMIT 80 }}
+            OPTIONAL {{ ?a wdt:P577 ?date }} {LABELS}
+          }} ORDER BY DESC(?links)"""
+
+    def members_hole(rows: list[dict]) -> dict | None:
+        per_group, items = set(), []
+        for r in rows:
+            if r["g"] in per_group or r["gLabel"].startswith("Q"):
                 continue
-            items = _dedupe([_card(r["rg"], r["aLabel"], r.get("artLabel", ""), _year(r.get("date")), why) for r in rows], {mbid})[:8]
-            if items:
-                holes.append({"title": title, "items": items})
-        if members_q and not isinstance(results[-1], Exception):
-            per_group, items = set(), []
-            for r in results[-1]:
-                if r["g"] in per_group or r["gLabel"].startswith("Q"):
-                    continue
-                per_group.add(r["g"])
-                who = r["mLabel"]
-                why = f"{who} joue aussi dans {r['gLabel']}" if r["m"] != arts[0][0] else f"{who} fait aussi partie de {r['gLabel']}"
-                items.append(_card(r["rg"], r["aLabel"], r["gLabel"], _year(r.get("date")), why))
-            items = _dedupe(items, {mbid})[:8]
-            if items:
-                holes.insert(0, {"title": "Les membres ailleurs", "items": items})
-        return holes
+            per_group.add(r["g"])
+            who = r["mLabel"]
+            why = f"{who} joue aussi dans {r['gLabel']}" if r["m"] != arts[0][0] else f"{who} fait aussi partie de {r['gLabel']}"
+            items.append(_card(r["rg"], r["aLabel"], r["gLabel"], _year(r.get("date")), why))
+        items = _dedupe(items, {mbid})[:8]
+        return {"title": "Les membres ailleurs", "items": items} if items else None
 
-    try:
-        return await cached(f"holes:{mbid}", 7 * DAY, fetch)
-    except Exception as e:
-        log.warning("terriers %s : %s", mbid, e)
-        return []
+    def job_hole(title: str, why: str, rows: list[dict]) -> dict | None:
+        items = _dedupe([_card(r["rg"], r["aLabel"], r.get("artLabel", ""), _year(r.get("date")), why) for r in rows], {mbid})[:8]
+        return {"title": title, "items": items} if items else None
+
+    # chaque terrier s'affiche des qu'il est pret (partial), dans l'ordre : membres, producteurs, label, genres
+    slots: dict[int, dict | None] = {}
+    failed: list[Exception] = []
+
+    async def run(order: int, query: str, shape) -> None:
+        try:
+            slots[order] = shape(await sparql(query, timeout=HOLE_TIMEOUT))
+        except Exception as e:
+            failed.append(e)
+            return
+        partial[:] = [slots[k] for k in sorted(slots) if slots[k]]
+
+    runs = [run(0, members_q, members_hole)] if members_q else []  # en tete de la file Wikidata
+    runs += [run(i + 1, q, lambda rows, t=t, w=w: job_hole(t, w, rows)) for i, (t, q, w) in enumerate(jobs)]
+    await asyncio.gather(*runs)
+    out: dict = {"holes": [slots[k] for k in sorted(slots) if slots[k]]}
+    if failed:
+        log.warning("terriers %s : %d requete(s) en echec (%r)", mbid, len(failed), failed[0])
+        out["incomplete"] = True
+    return out
+
+
+def _holes_of(payload) -> list[dict]:
+    # ancien format du cache : la liste seule
+    return payload if isinstance(payload, list) else (payload or {}).get("holes", [])
 
 
 async def album_page(mbid: str, user_id: int) -> dict:
-    core = await _album_core(mbid)
+    """Fiche album. La fiche MusicBrainz est attendue ; les terriers (Wikidata, lents) se construisent en
+    parallele : pas prets en FIRST_WAIT s -> `holes: []` et `status: building`, l'app redemande."""
+    t0 = time.monotonic()
+    key = f"holes:{mbid}"
+    hit = await peek(key)
+    core_task = asyncio.ensure_future(_album_core(mbid))
+    holes_task = None
+    if not hit or _stale(hit[0] if isinstance(hit[0], dict) else {}, hit[1], HOLES_TTL):
+        partial = _holes_partial.setdefault(mbid, [])
+        holes_task = build(key, lambda: _build_holes(mbid, core_task, partial))
+        holes_task.add_done_callback(lambda _: _holes_partial.pop(mbid, None))
+    core = await core_task  # en cas d'echec, la construction des terriers echoue aussi (et le dit dans les journaux)
     if not core:
         return {}
     async with pool.connection() as conn:
@@ -289,8 +472,19 @@ async def album_page(mbid: str, user_id: int) -> dict:
                  genres = EXCLUDED.genres, updated_at = now()""",
             (mbid, core["title"], core["artist"], core["year"], [g["name"] for g in core["genres"]]),
         )
-    holes, listeners, ratings = await asyncio.gather(_holes(mbid, core["year"]), album_popularity([mbid]), album_ratings(mbid, user_id))
-    return {**core, "listeners": listeners.get(mbid, 0), "holes": holes, **ratings}
+    listeners, ratings = await asyncio.gather(album_popularity([mbid]), album_ratings(mbid, user_id))
+    status = "ready"
+    if hit:  # meme perimes, les terriers gardes s'affichent tout de suite (rafraichis en tache de fond)
+        holes = _holes_of(hit[0])
+    else:
+        try:
+            holes = _holes_of(await asyncio.wait_for(asyncio.shield(holes_task), max(0.5, FIRST_WAIT - (time.monotonic() - t0))))
+        except asyncio.TimeoutError:
+            holes, status = list(_holes_partial.get(mbid, [])), "building"  # les terriers deja prets
+        except Exception as e:  # Wikidata en panne : la fiche sans terriers plutot qu'une erreur
+            log.warning("terriers %s : %s", mbid, e)
+            holes = []
+    return {**core, "listeners": listeners.get(mbid, 0), "holes": holes, **ratings, "status": status}
 
 
 async def album_ratings(mbid: str, user_id: int) -> dict:
@@ -384,9 +578,49 @@ async def charts(user_id: int, who: str, year: int | None, decade: int | None, g
     ]
 
 
+# genres « Pour creuser » de l'ecran Explorer (native/src/app/explore.tsx, STARTERS)
+STARTERS = [
+    "shoegaze", "post-punk", "krautrock", "trip hop", "ambient", "jazz fusion", "bossa nova", "afrobeat",
+    "french house", "post-rock", "neo-soul", "dream pop", "idm", "city pop", "boom bap", "chanson française",
+]
+
+
+async def _prewarm_genres() -> None:
+    """Construit d'avance (ou rafraichit) les genres « Pour creuser » et ceux de chaque pote, un par un.
+    MusicBrainz en priorite basse : un ecran ouvert passe devant."""
+    by_name = {g["name"]: g["mbid"] for g in await genre_index()}
+    wanted = [(by_name[n], n) for n in STARTERS if n in by_name]
+    async with pool.connection() as conn:
+        users = [r["id"] for r in await (await conn.execute("SELECT id FROM users")).fetchall()]
+    for u in users:
+        try:
+            wanted += [(g["mbid"], await _genre_name(g["mbid"]) or g["name"]) for g in await my_genres(u)]
+        except Exception as e:
+            log.warning("genres de %s : %s", u, e)
+    done = 0
+    for mbid, name in dict.fromkeys(wanted):
+        hit = await peek(f"genre:{mbid}")
+        if hit and hit[0] and not _stale(hit[0], hit[1], GENRE_TTL - 2 * DAY):
+            continue
+        try:
+            await _start_genre(mbid, name, urgent=False)
+            done += 1
+        except Exception as e:
+            log.warning("prechauffage %s : %s", name, e)
+        await asyncio.sleep(2)
+    log.info("prechauffage : %d genre(s) construit(s) sur %d", done, len(dict.fromkeys(wanted)))
+
+
 async def warm() -> None:
-    """Prepare la liste des genres au demarrage (23 requetes MusicBrainz)."""
+    """Liste des genres au demarrage (23 requetes MusicBrainz), puis genres prechauffes chaque jour."""
     try:
         await genre_index()
     except Exception as e:
         log.warning("liste des genres : %s", e)
+    await asyncio.sleep(30)
+    while True:
+        try:
+            await _prewarm_genres()
+        except Exception as e:
+            log.warning("prechauffage : %s", e)
+        await asyncio.sleep(DAY)

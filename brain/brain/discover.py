@@ -153,13 +153,26 @@ async def for_you(user: dict, refresh: bool = False) -> dict:
 MODES = {"easy", "medium", "hard"}
 
 
-async def radio(token: str, prompt: str, mode: str, limit: int = 30) -> list[dict]:
-    """LB Radio : `artist:(X)`, `tag:(x)`, `stats:<pseudo>`, `recs:<pseudo>`... mode easy (connu) -> hard (inconnu)."""
+RADIO_BUDGET = 2.5  # secondes de recherche sur le Pi avant de repondre avec ce qui est deja trouve
+RADIO_MIN = 5  # ... a condition d'avoir au moins ces titres en tete de liste
+
+
+async def radio(token: str, prompt: str, mode: str, limit: int = 30, budget: float | None = None) -> list[dict]:
+    """LB Radio : `artist:(X)`, `tag:(x)`, `stats:<pseudo>`, `recs:<pseudo>`... mode easy (connu) -> hard (inconnu).
+
+    Les titres deja connus sortent du cache ; les autres sont cherches sur le Pi (4 a la fois).
+    Avec `budget` (route /radio) : passe ces secondes, la radio part avec les premiers titres trouves
+    (au moins RADIO_MIN) et le reste finit en fond : la prochaine radio du meme artiste sera complete et instantanee.
+    """
+    t0 = time.monotonic()
     data = await _lb_get("/explore/lb-radio", token, prompt=prompt, mode=mode if mode in MODES else "medium")
+    t1 = time.monotonic()
     payload = (data or {}).get("payload") or {}
     jspf = payload.get("jspf") or payload
     tracks = ((jspf.get("playlist") or {}).get("track")) or []
-    return await musike.resolve_many(_jspf_items(tracks), limit)
+    out = await musike.resolve_many(_jspf_items(tracks), limit, budget=budget, min_ready=RADIO_MIN)
+    log.info("radio %s : LB %.1f s, %d titres -> %d rendus en %.1f s", prompt[:60], t1 - t0, len(tracks), len(out), time.monotonic() - t0)
+    return out
 
 
 # ---------- artistes similaires (labs ListenBrainz) ----------

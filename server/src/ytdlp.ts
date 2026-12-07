@@ -219,7 +219,10 @@ export function invalidate(id: string) {
   directResolved.delete(id);
 }
 
-const directResolved = new Map<string, StreamFormat & { expiresAt: number }>();
+const directResolved = new Map<string, StreamFormat & { expiresAt: number; title: string; duration: number }>();
+// hugzik : une seule demande a YouTube par titre quand prepare et le lecteur (plusieurs requetes Range) arrivent ensemble.
+const directInflight = new Map<string, Promise<StreamFormat>>();
+const DIRECT_MEMO_MAX = 2000;
 
 /**
  * The audio stream to play now. A full yt-dlp resolution already at hand (prefetched) is used as is. Otherwise,
@@ -227,21 +230,39 @@ const directResolved = new Map<string, StreamFormat & { expiresAt: number }>();
  * client it uses isn't held back. yt-dlp remains the way when that fails, and for video.
  */
 export async function resolveAudio(id: string): Promise<StreamFormat> {
+  // hugzik : en mode direct, l'URL directe deja connue passe avant celle de yt-dlp, qui peut etre retenue (403).
+  const hit = config.directAudioFirst ? directResolved.get(id) : undefined;
+  if (hit && hit.expiresAt > Date.now()) return hit;
   const full = resolvedAt.get(id);
   if (full && full.expiresAt > Date.now()) return full.audio;
   if (config.directAudioFirst) {
-    const hit = directResolved.get(id);
-    if (hit && hit.expiresAt > Date.now()) return hit;
+    let job = directInflight.get(id);
+    if (!job) {
+      job = clientsForDirect()
+        .then((clients) => directAudio(id, clients))
+        .then((d) => {
+          const fmt = { formatId: "direct", url: d.url, headers: {}, mime: d.mime, expiresAt: d.expiresAt - 10 * 60_000, title: d.title, duration: d.duration };
+          if (directResolved.size >= DIRECT_MEMO_MAX) directResolved.delete(directResolved.keys().next().value!);
+          directResolved.set(id, fmt);
+          return fmt;
+        })
+        .finally(() => directInflight.delete(id));
+      directInflight.set(id, job);
+    }
     try {
-      const d = await directAudio(id, await clientsForDirect());
-      const fmt = { formatId: "direct", url: d.url, headers: {}, mime: d.mime, expiresAt: d.expiresAt - 10 * 60_000 };
-      directResolved.set(id, fmt);
-      return fmt;
+      return await job;
     } catch {
       // yt-dlp below says more when it fails too
     }
   }
   return (await resolveStreams(id)).audio;
+}
+
+/** hugzik : titre et duree deja connus d'un titre resolu (direct ou yt-dlp), pour /api/prepare. */
+export function resolvedInfo(id: string): { title: string; duration: number; hasSdVideo: boolean } {
+  const full = resolvedAt.get(id);
+  const direct = directResolved.get(id);
+  return { title: full?.title ?? direct?.title ?? "", duration: full?.duration ?? direct?.duration ?? 0, hasSdVideo: !!full?.video };
 }
 
 const downloads = new Map<string, Promise<string>>();
