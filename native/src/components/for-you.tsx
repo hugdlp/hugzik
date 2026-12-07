@@ -1,32 +1,27 @@
-// Accueil « Pour toi » : radio a curseur de decouverte, mixes et recos ListenBrainz, tes artistes.
+// Accueil « Pour toi » : raccourcis, daylist, mixes du jour, radio decouverte, rayons ListenBrainz, tes artistes.
 import { useQuery } from '@tanstack/react-query';
-import { router } from 'expo-router';
-import { SymbolView } from 'expo-symbols';
+import type { ReactNode } from 'react';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { ArtistBubble, TrackCard } from '@/components/cards';
-import { MixCard, openMix } from '@/components/mix-card';
-import { DiscoverySlider, useRadio } from '@/components/discovery';
+import { DaylistCard, QuickTiles } from '@/components/home-quick';
+import { RadioCard } from '@/components/home-radio';
+import { MixCard } from '@/components/mix-card';
 import { Shelf } from '@/components/shelf';
-import { Colors, Radius } from '@/constants/theme';
-import { artistPrompt, daylist, forYou, mixes } from '@/lib/brain';
+import { Loading, useChromeInset } from '@/components/ui';
+import { Colors, Spacing, Type } from '@/constants/theme';
+import { daylist, forYou, mixes, recentTracks } from '@/lib/brain';
 import { openArtistByName } from '@/lib/navigation';
 import { usePlayer } from '@/lib/player';
 
-function promptOf(text: string): string {
-  const t = text.trim();
-  // « #shoegaze » = un genre (tag MusicBrainz), sinon un artiste
-  return t.startsWith('#') ? `tag:(${t.slice(1).trim()})` : artistPrompt(t);
-}
-
-export function ForYou() {
+/** `header` : en-tete et lueur, rendus dans le defilement (ils montent avec le contenu). */
+export function ForYou({ header }: { header?: ReactNode }) {
   const q = useQuery({ queryKey: ['brain', 'for-you'], queryFn: () => forYou(), staleTime: 10 * 60_000 });
   const [refreshing, setRefreshing] = useState(false);
-  const [text, setText] = useState('');
   const [opening, setOpening] = useState<string | null>(null);
   const { playList, current } = usePlayer();
-  const radio = useRadio();
+  const bottom = useChromeInset();
   // construits en tache de fond par le cerveau la premiere fois du jour : on redemande tant que ca chauffe
   const mixQ = useQuery({
     queryKey: ['brain', 'mixes'],
@@ -40,7 +35,10 @@ export function ForYou() {
     staleTime: 15 * 60_000,
     refetchInterval: (query) => (query.state.data?.status === 'building' ? 5000 : false),
   });
+  // meme cle que l'ecran « Écoutés récemment » : la tuile n'apparait que s'il y a des ecoutes
+  const recentQ = useQuery({ queryKey: ['brain', 'recent'], queryFn: recentTracks, staleTime: 5 * 60_000 });
   const day = dayQ.data?.daylist;
+  const mixList = mixQ.data?.mixes ?? [];
   const lbUser = q.data?.listenbrainz;
 
   const refresh = async () => {
@@ -49,7 +47,7 @@ export function ForYou() {
       await q.refetch();
       // reconstruit cote serveur (nouveaux mixes ListenBrainz)
       await forYou(true).then(() => q.refetch());
-      await Promise.all([mixQ.refetch(), dayQ.refetch()]);
+      await Promise.all([mixQ.refetch(), dayQ.refetch(), recentQ.refetch()]);
     } finally {
       setRefreshing(false);
     }
@@ -64,80 +62,33 @@ export function ForYou() {
   return (
     <ScrollView
       keyboardShouldPersistTaps="handled"
-      contentContainerStyle={styles.content}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={Colors.textSecondary} />}>
-      {day && (
-        <Pressable style={styles.daylist} onPress={() => openMix(day)}>
-          <View style={styles.daylistTexts}>
-            <Text style={styles.daylistKicker}>
-              Ta daylist · jusqu’à {day.endsAt ? new Date(day.endsAt).getHours() : ''} h
-            </Text>
-            <Text style={styles.daylistTitle}>{day.title}</Text>
-            <Text style={styles.hint}>{day.tracks.length} titres</Text>
-          </View>
-          <Pressable style={styles.daylistPlay} onPress={() => playList(day.tracks, 0)} accessibilityLabel="Lire la daylist">
-            <SymbolView name="play.fill" tintColor={Colors.onAccent} size={22} />
-          </Pressable>
-        </Pressable>
-      )}
+      keyboardDismissMode="on-drag"
+      contentContainerStyle={{ paddingBottom: bottom }}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={Colors.textSecondary} />}
+    >
+      {header}
+
+      <QuickTiles daylist={day} mixes={mixList} recent={recentQ.data ?? []} />
+
+      {day && <DaylistCard day={day} />}
+
       {(mixQ.data?.status === 'building' || dayQ.data?.status === 'building') && (
-        <View style={[styles.row, styles.pad, styles.building]}>
+        <View style={styles.building}>
           <ActivityIndicator color={Colors.textSecondary} />
           <Text style={styles.hint}>On prépare tes mixes du jour…</Text>
         </View>
       )}
-      {!!mixQ.data?.mixes?.length && (
+      {!!mixList.length && (
         <Shelf title="Tes mixes" subtitle="Renouvelés chaque jour : tes titres et un peu de neuf">
-          {mixQ.data.mixes.map((m) => (
+          {mixList.map((m) => (
             <MixCard key={m.id} mix={m} />
           ))}
         </Shelf>
       )}
 
-      <View style={[styles.card, styles.spaced]}>
-        <Text style={styles.cardTitle}>Radio découverte</Text>
-        <DiscoverySlider />
-        {lbUser ? (
-          <>
-            <View style={styles.row}>
-              <Pressable style={styles.pill} onPress={() => radio.start(`stats:${lbUser}`)}>
-                <Text style={styles.pillText}>Ma radio</Text>
-              </Pressable>
-              <Pressable style={styles.pill} onPress={() => radio.start(`recs:${lbUser}`)}>
-                <Text style={styles.pillText}>Mes recos</Text>
-              </Pressable>
-            </View>
-            <TextInput
-              value={text}
-              onChangeText={setText}
-              placeholder="Un artiste, ou #shoegaze pour un genre"
-              placeholderTextColor={Colors.textSecondary}
-              style={styles.input}
-              returnKeyType="go"
-              autoCorrect={false}
-              onSubmitEditing={() => text.trim() && radio.start(promptOf(text))}
-            />
-            {radio.loading && (
-              <View style={styles.row}>
-                <ActivityIndicator color={Colors.textSecondary} />
-                <Text style={styles.hint}>On prépare ta radio…</Text>
-              </View>
-            )}
-            {radio.error && <Text style={styles.error}>{radio.error}</Text>}
-          </>
-        ) : (
-          <>
-            <Text style={styles.hint}>
-              Relie ton compte ListenBrainz pour la radio, tes mixes de la semaine et tes recos.
-            </Text>
-            <Pressable style={styles.pill} onPress={() => router.push('/settings')}>
-              <Text style={styles.pillText}>Ouvrir les réglages</Text>
-            </Pressable>
-          </>
-        )}
-      </View>
+      <RadioCard lbUser={lbUser} />
 
-      {q.isLoading && <ActivityIndicator style={styles.loading} color={Colors.textSecondary} />}
+      {q.isLoading && <Loading />}
       {q.isError && <Text style={[styles.error, styles.pad]}>Pour toi indisponible : {String(q.error.message)}</Text>}
 
       {q.data?.sections.map((s) => (
@@ -167,53 +118,14 @@ export function ForYou() {
 }
 
 const styles = StyleSheet.create({
-  content: { paddingBottom: 24 },
-  daylist: {
+  building: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    marginHorizontal: 16,
-    marginBottom: 4,
-    padding: 18,
-    borderRadius: Radius.lg,
-    backgroundColor: Colors.accent + '26',
-    borderWidth: 1,
-    borderColor: Colors.accent + '66',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.lg,
+    marginTop: Spacing.xl,
   },
-  daylistTexts: { flex: 1, minWidth: 0, gap: 4 },
-  daylistKicker: { color: Colors.accent, fontWeight: '800', fontSize: 12, textTransform: 'uppercase' },
-  daylistTitle: { color: Colors.text, fontSize: 22, fontWeight: '900' },
-  daylistPlay: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: Colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  building: { marginTop: 16 },
-  spaced: { marginTop: 24 },
-  card: { marginHorizontal: 16, padding: 16, borderRadius: Radius.lg, backgroundColor: Colors.surface, gap: 12 },
-  cardTitle: { color: Colors.text, fontSize: 20, fontWeight: '800' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  pill: {
-    flex: 1,
-    paddingVertical: 11,
-    borderRadius: 999,
-    backgroundColor: Colors.accent,
-    alignItems: 'center',
-  },
-  pillText: { color: Colors.onAccent, fontWeight: '700' },
-  input: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: Radius.md,
-    backgroundColor: Colors.surfaceHigh,
-    color: Colors.text,
-    fontSize: 15,
-  },
-  hint: { color: Colors.textSecondary, fontSize: 14, lineHeight: 20 },
-  error: { color: Colors.danger },
-  pad: { paddingHorizontal: 16, marginTop: 24 },
-  loading: { marginTop: 32 },
+  hint: { color: Colors.textSecondary, ...Type.caption, lineHeight: 19 },
+  error: { color: Colors.danger, ...Type.caption },
+  pad: { paddingHorizontal: Spacing.lg, marginTop: Spacing.xl },
 });

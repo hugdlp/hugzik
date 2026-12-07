@@ -1,26 +1,15 @@
-// Reglages : compte hugzik (jeton d'invitation), ListenBrainz, import de l'historique Spotify.
-import { router } from 'expo-router';
+// Reglages : compte hugzik (jeton d'invitation), ListenBrainz, import de l'historique Spotify, a propos.
+import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
 import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { Colors, Radius } from '@/constants/theme';
+import { PillButton, SettingsBlock, SettingsField, SettingsGroup, SettingsRow } from '@/components/explore-ui';
+import { Screen, TopBar, useChromeInset } from '@/components/ui';
+import { Colors, Radius, Spacing, Type } from '@/constants/theme';
 import { importPageUrl, setListenBrainz, unsetListenBrainz } from '@/lib/brain';
 import { useLibrary } from '@/lib/library';
-
-function Button({ label, onPress, busy, kind = 'primary' }: { label: string; onPress: () => void; busy?: boolean; kind?: 'primary' | 'ghost' }) {
-  return (
-    <Pressable onPress={onPress} disabled={busy} style={[styles.button, kind === 'ghost' && styles.ghost]}>
-      {busy ? (
-        <ActivityIndicator color={kind === 'ghost' ? Colors.text : Colors.onAccent} />
-      ) : (
-        <Text style={[styles.buttonText, kind === 'ghost' && styles.ghostText]}>{label}</Text>
-      )}
-    </Pressable>
-  );
-}
 
 export default function SettingsScreen() {
   const { user, signIn, signOut, refreshMe } = useLibrary();
@@ -28,6 +17,7 @@ export default function SettingsScreen() {
   const [lbToken, setLbToken] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
+  const bottom = useChromeInset();
 
   const run = async (key: string, fn: () => Promise<unknown>, ok?: string) => {
     setBusy(key);
@@ -43,117 +33,167 @@ export default function SettingsScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-      <View style={styles.top}>
-        <Pressable onPress={() => router.back()} hitSlop={12}>
-          <SymbolView name="chevron.left" tintColor={Colors.text} size={22} />
-        </Pressable>
-        <Text style={styles.heading}>Réglages</Text>
-      </View>
-      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-        {!user ? (
-          <View style={styles.card}>
-            <Text style={styles.title}>Se connecter</Text>
-            <Text style={styles.hint}>
-              Ouvre le lien d’invitation reçu (hugzik://connexion?…) ou colle ici ton jeton. Il garde tes titres likés et
-              tes écoutes.
-            </Text>
-            <TextInput
-              value={token}
-              onChangeText={setToken}
-              placeholder="Jeton"
-              placeholderTextColor={Colors.textSecondary}
-              autoCapitalize="none"
-              autoCorrect={false}
-              secureTextEntry
-              style={styles.input}
+    <Screen>
+      <TopBar title="Réglages" />
+      <ScrollView
+        contentContainerStyle={[styles.body, { paddingBottom: bottom }]}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+      >
+        {message && (
+          <View style={[styles.message, message.error && styles.messageError]}>
+            <SymbolView
+              name={message.error ? 'exclamationmark.triangle.fill' : 'checkmark.circle.fill'}
+              tintColor={message.error ? Colors.danger : Colors.accent}
+              size={16}
             />
-            <Button label="Se connecter" busy={busy === 'in'} onPress={() => run('in', () => signIn(token))} />
+            <Text style={[styles.messageText, message.error && styles.errorText]}>{message.text}</Text>
           </View>
+        )}
+
+        {!user ? (
+          <SettingsGroup title="Compte">
+            <SettingsBlock first>
+              <Text style={styles.blockTitle}>Se connecter</Text>
+              <Text style={styles.hint}>
+                Ouvre le lien d’invitation reçu (hugzik://connexion?…) ou colle ici ton jeton. Il garde tes titres likés
+                et tes écoutes.
+              </Text>
+              <SettingsField value={token} onChangeText={setToken} placeholder="Jeton" icon="key.fill" secure />
+              <PillButton
+                label="Se connecter"
+                busy={busy === 'in'}
+                disabled={!token.trim()}
+                onPress={() => run('in', () => signIn(token))}
+              />
+            </SettingsBlock>
+          </SettingsGroup>
         ) : (
           <>
-            <View style={styles.card}>
-              <Text style={styles.title}>Connecté : {user.name}</Text>
-              <Button label="Se déconnecter" kind="ghost" onPress={() => void signOut()} />
-            </View>
+            <SettingsGroup title="Compte">
+              <View style={styles.profile}>
+                <View style={styles.avatar}>
+                  <Text style={styles.avatarLetter}>{user.name.charAt(0).toUpperCase()}</Text>
+                </View>
+                <View style={styles.flex}>
+                  <Text style={styles.profileName} numberOfLines={1}>
+                    {user.name}
+                  </Text>
+                  <Text style={styles.hint}>Connecté à hugzik</Text>
+                </View>
+              </View>
+              <SettingsRow
+                icon="rectangle.portrait.and.arrow.right"
+                label="Se déconnecter"
+                danger
+                onPress={() => void signOut()}
+              />
+            </SettingsGroup>
 
-            <View style={styles.card}>
-              <Text style={styles.title}>ListenBrainz</Text>
+            <SettingsGroup
+              title="ListenBrainz"
+              footer={
+                user.listenbrainz
+                  ? 'Tes écoutes partent sur ce compte : c’est ce qui nourrit tes recommandations.'
+                  : undefined
+              }
+            >
               {user.listenbrainz ? (
                 <>
-                  <Text style={styles.hint}>
-                    Tes écoutes partent sur le compte {user.listenbrainz} : c’est ce qui nourrira tes recommandations.
-                  </Text>
-                  <Button
+                  <SettingsRow icon="waveform" label="Compte" value={user.listenbrainz} first />
+                  <SettingsRow
+                    icon="link"
                     label="Déconnecter ListenBrainz"
-                    kind="ghost"
+                    danger
                     busy={busy === 'lb'}
                     onPress={() => run('lb', async () => (await unsetListenBrainz(), refreshMe()))}
                   />
                 </>
               ) : (
                 <>
-                  <Text style={styles.hint}>
-                    Crée un compte gratuit sur listenbrainz.org, puis colle ici ton jeton (Settings → User token).
-                  </Text>
-                  <Pressable onPress={() => Linking.openURL('https://listenbrainz.org/settings/')}>
-                    <Text style={styles.link}>Ouvrir listenbrainz.org</Text>
-                  </Pressable>
-                  <TextInput
-                    value={lbToken}
-                    onChangeText={setLbToken}
-                    placeholder="Jeton ListenBrainz"
-                    placeholderTextColor={Colors.textSecondary}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    style={styles.input}
-                  />
-                  <Button
-                    label="Relier"
-                    busy={busy === 'lb'}
-                    onPress={() => run('lb', async () => (await setListenBrainz(lbToken.trim()), setLbToken(''), refreshMe()), 'ListenBrainz relié.')}
+                  <SettingsBlock first>
+                    <Text style={styles.hint}>
+                      Crée un compte gratuit sur listenbrainz.org, puis colle ici ton jeton (Settings → User token).
+                    </Text>
+                    <SettingsField
+                      value={lbToken}
+                      onChangeText={setLbToken}
+                      placeholder="Jeton ListenBrainz"
+                      icon="key.fill"
+                    />
+                    <PillButton
+                      label="Relier"
+                      icon="link"
+                      busy={busy === 'lb'}
+                      disabled={!lbToken.trim()}
+                      onPress={() =>
+                        run(
+                          'lb',
+                          async () => (await setListenBrainz(lbToken.trim()), setLbToken(''), refreshMe()),
+                          'ListenBrainz relié.',
+                        )
+                      }
+                    />
+                  </SettingsBlock>
+                  <SettingsRow
+                    icon="safari"
+                    label="Ouvrir listenbrainz.org"
+                    external
+                    onPress={() => Linking.openURL('https://listenbrainz.org/settings/')}
                   />
                 </>
               )}
-            </View>
+            </SettingsGroup>
 
-            <View style={styles.card}>
-              <Text style={styles.title}>Historique Spotify</Text>
-              <Text style={styles.hint}>
-                Demande tes données « Historique de streaming étendu » à Spotify, puis dépose le zip sur la page
-                d’import (ton jeton y est déjà rempli).
-              </Text>
-              <Button label="Ouvrir la page d'import" kind="ghost" onPress={() => Linking.openURL(importPageUrl())} />
-            </View>
+            <SettingsGroup
+              title="Import Spotify"
+              footer="Demande tes données « Historique de streaming étendu » à Spotify, puis dépose le zip sur la page d’import (ton jeton y est déjà rempli)."
+            >
+              <SettingsRow
+                icon="square.and.arrow.down"
+                label="Ouvrir la page d’import"
+                external
+                first
+                onPress={() => Linking.openURL(importPageUrl())}
+              />
+            </SettingsGroup>
           </>
         )}
-        {message && <Text style={[styles.message, message.error && styles.error]}>{message.text}</Text>}
+
+        <SettingsGroup title="À propos">
+          <SettingsRow icon="music.note" label="hugzik" value={Constants.expoConfig?.version ?? ''} first />
+          <SettingsRow icon="sparkles" label="Recommandations" value="ListenBrainz · MusicBrainz" />
+        </SettingsGroup>
       </ScrollView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Colors.background },
-  top: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 8 },
-  heading: { flex: 1, color: Colors.text, fontSize: 24, fontWeight: '800' },
-  body: { padding: 16, gap: 16 },
-  card: { backgroundColor: Colors.surface, borderRadius: Radius.lg, padding: 16, gap: 12 },
-  title: { color: Colors.text, fontSize: 17, fontWeight: '700' },
-  hint: { color: Colors.textSecondary, fontSize: 14, lineHeight: 20 },
-  link: { color: Colors.accent, fontWeight: '600' },
-  input: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: Radius.md,
-    backgroundColor: Colors.surfaceHigh,
-    color: Colors.text,
-    fontSize: 16,
+  flex: { flex: 1, minWidth: 0 },
+  body: { padding: Spacing.lg, gap: Spacing.xl },
+  blockTitle: { color: Colors.text, ...Type.headline },
+  hint: { color: Colors.textSecondary, ...Type.caption, lineHeight: 19 },
+  profile: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, padding: Spacing.lg },
+  avatar: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: Colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  button: { backgroundColor: Colors.accent, borderRadius: 999, paddingVertical: 12, alignItems: 'center' },
-  buttonText: { color: Colors.onAccent, fontWeight: '700', fontSize: 15 },
-  ghost: { backgroundColor: 'transparent', borderWidth: 1, borderColor: Colors.border },
-  ghostText: { color: Colors.text },
-  message: { color: Colors.textSecondary, textAlign: 'center' },
-  error: { color: Colors.danger },
+  avatarLetter: { color: Colors.onAccent, ...Type.title },
+  profileName: { color: Colors.text, ...Type.headline },
+  message: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    padding: Spacing.md,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.accentSoft,
+  },
+  messageError: { backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.danger },
+  messageText: { flex: 1, color: Colors.text, ...Type.caption },
+  errorText: { color: Colors.danger },
 });

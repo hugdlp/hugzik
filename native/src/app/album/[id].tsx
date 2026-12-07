@@ -1,82 +1,118 @@
 // Page album : pochette, lien vers l'artiste, titres dans l'ordre.
 import { useQuery } from '@tanstack/react-query';
-import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
-import { SymbolView } from 'expo-symbols';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { FlatList, StyleSheet, Text, View } from 'react-native';
 
-import { MiniPlayer } from '@/components/mini-player';
+import { RecordArtistLink } from '@/components/record-artist-link';
 import { TrackRow } from '@/components/track-row';
-import { Colors, Radius } from '@/constants/theme';
-import { albumPage } from '@/lib/api';
+import {
+  EmptyState,
+  HeroHeader,
+  IconButton,
+  ListPlayButton,
+  Loading,
+  Screen,
+  TopBar,
+  useChromeInset,
+} from '@/components/ui';
+import { Colors, Spacing, Type } from '@/constants/theme';
+import { albumPage, type Track } from '@/lib/api';
 import { usePlayer } from '@/lib/player';
+
+function shuffled(list: Track[]): Track[] {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+/** `kind` vient de YouTube Music (« Album • 2019 ») : type et annee. */
+function splitKind(kind: string): { type: string; year: string } {
+  const year = kind.match(/\b(19|20)\d{2}\b/)?.[0] ?? '';
+  const type = kind.split(/[•·]/)[0]?.trim() || 'Album';
+  return { type, year };
+}
 
 export default function AlbumScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { playList, current } = usePlayer();
+  const bottom = useChromeInset();
   const q = useQuery({ queryKey: ['album', id], queryFn: () => albumPage(id) });
   const al = q.data;
 
-  return (
-    <SafeAreaView style={styles.screen} edges={['top']}>
-      <Pressable onPress={() => router.back()} hitSlop={12} style={styles.back}>
-        <SymbolView name="chevron.left" tintColor={Colors.text} size={22} />
-      </Pressable>
-      {!al ? (
-        q.isError ? (
-          <Text style={styles.error}>Album indisponible : {String(q.error.message)}</Text>
+  if (!al) {
+    return (
+      <Screen>
+        <TopBar />
+        {q.isError ? (
+          <EmptyState icon="exclamationmark.triangle" title="Album indisponible" text={String(q.error.message)} />
         ) : (
-          <ActivityIndicator style={styles.loading} color={Colors.textSecondary} />
-        )
-      ) : (
-        <FlatList
-          data={al.tracks}
-          keyExtractor={(t) => t.id}
-          ListHeaderComponent={
-            <View style={styles.header}>
-              <Image source={al.art || al.thumb} style={styles.cover} contentFit="cover" />
-              <Text style={styles.title}>{al.title}</Text>
-              <Pressable
-                disabled={!al.artistId}
-                onPress={() => al.artistId && router.push({ pathname: '/artist/[id]', params: { id: al.artistId } })}>
-                <Text style={styles.artist}>{al.artist}</Text>
-              </Pressable>
-              <Text style={styles.info}>{[al.kind, al.info].filter(Boolean).join(' · ')}</Text>
-              {al.tracks.length > 0 && (
-                <Pressable style={styles.play} onPress={() => playList(al.tracks, 0)} accessibilityLabel="Lire l'album">
-                  <SymbolView name="play.fill" tintColor={Colors.onAccent} size={22} />
-                </Pressable>
+          <Loading />
+        )}
+      </Screen>
+    );
+  }
+
+  const { type, year } = splitKind(al.kind);
+  const count = `${al.tracks.length} titre${al.tracks.length > 1 ? 's' : ''}`;
+  const meta = [al.artist, year, count].filter(Boolean).join(' · ');
+  const footer = [year, al.info || count].filter(Boolean).join(' · ');
+  const openArtist = () => {
+    if (al.artistId) router.push({ pathname: '/artist/[id]', params: { id: al.artistId } });
+  };
+
+  return (
+    <Screen top={false}>
+      <FlatList
+        data={al.tracks}
+        keyExtractor={(t) => t.id}
+        contentContainerStyle={{ paddingBottom: bottom }}
+        ListHeaderComponent={
+          <View style={styles.headerWrap}>
+            <HeroHeader image={al.art || al.thumb} kicker={type} title={al.title} meta={meta}>
+              {al.artistId ? <RecordArtistLink name={al.artist} onPress={openArtist} /> : null}
+              {al.tracks.length > 1 && (
+                <IconButton
+                  name="shuffle"
+                  label="Lecture aléatoire"
+                  size={24}
+                  color={Colors.textSecondary}
+                  onPress={() => playList(shuffled(al.tracks), 0)}
+                />
               )}
-            </View>
-          }
-          renderItem={({ item, index }) => (
-            <TrackRow track={item} active={item.id === current?.id} onPress={() => playList(al.tracks, index)} />
-          )}
-        />
-      )}
-      <MiniPlayer />
-    </SafeAreaView>
+              <View style={styles.flex} />
+              {al.tracks.length > 0 && (
+                <ListPlayButton ids={al.tracks.map((t) => t.id)} onPlay={() => playList(al.tracks, 0)} />
+              )}
+            </HeroHeader>
+          </View>
+        }
+        renderItem={({ item, index }) => (
+          <TrackRow
+            track={item}
+            index={index + 1}
+            hideAlbum
+            showDuration
+            active={item.id === current?.id}
+            onPress={() => playList(al.tracks, index)}
+          />
+        )}
+        ListEmptyComponent={<EmptyState icon="music.note.list" text="Aucun titre disponible pour cet album." />}
+        ListFooterComponent={al.tracks.length > 0 ? <Text style={styles.footer}>{footer}</Text> : undefined}
+      />
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Colors.background },
-  back: { padding: 16, alignSelf: 'flex-start' },
-  loading: { marginTop: 60 },
-  header: { alignItems: 'center', paddingHorizontal: 24, paddingBottom: 12, gap: 6 },
-  cover: { width: 220, height: 220, borderRadius: Radius.lg, backgroundColor: Colors.surfaceHigh, marginBottom: 10 },
-  title: { color: Colors.text, fontSize: 22, fontWeight: '800', textAlign: 'center' },
-  artist: { color: Colors.text, fontSize: 15, fontWeight: '600' },
-  info: { color: Colors.textSecondary, fontSize: 13 },
-  play: {
-    marginTop: 10,
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: Colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
+  flex: { flex: 1 },
+  headerWrap: { marginBottom: Spacing.sm },
+  footer: {
+    color: Colors.textMuted,
+    ...Type.caption,
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.xl,
   },
-  error: { color: Colors.danger, paddingHorizontal: 16 },
 });

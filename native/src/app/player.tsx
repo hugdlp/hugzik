@@ -1,18 +1,23 @@
-// Lecteur plein ecran : pochette, progression (tap pour se deplacer), commandes et file d'attente.
+// Lecteur plein ecran (modale) : pochette floutee en fond, grande pochette, titre, progression glissable,
+// commandes, raccourcis « Même son » / « Chemin vers… », et la file d'attente dans un panneau.
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { LikeButton } from '@/components/like-button';
-import { TrackRow } from '@/components/track-row';
-import { Colors, Radius } from '@/constants/theme';
-import { artistLine, cover, formatTime, type Track } from '@/lib/api';
+import { PlayerProgress } from '@/components/player-progress';
+import { PlayerQueue } from '@/components/player-queue';
+import { EmptyState, IconButton, Screen } from '@/components/ui';
+import { Colors, Gradients, Radius, Spacing, Type } from '@/constants/theme';
+import { artistLine, cover, type Track } from '@/lib/api';
 import { useLibrary } from '@/lib/library';
 import { openArtistByName } from '@/lib/navigation';
 import { usePlayer } from '@/lib/player';
+
+const PLAY_SIZE = 72;
 
 // le lecteur est une modale : on la ferme avant d'ouvrir une autre page
 function afterClose(go: () => void) {
@@ -28,146 +33,246 @@ function openArtistOf(t: Track) {
 }
 
 export default function PlayerScreen() {
-  const { current, status, queue, toggle, next, previous, seekTo, skipTo } = usePlayer();
+  const { current, status, queue, toggle, next, previous, seekTo } = usePlayer();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const { user } = useLibrary();
-  const [barWidth, setBarWidth] = useState(1);
+  const [queueOpen, setQueueOpen] = useState(false);
 
   if (!current) {
     return (
-      <SafeAreaView style={styles.screen}>
-        <Text style={styles.hint}>Rien en lecture.</Text>
-      </SafeAreaView>
+      <Screen>
+        <View style={styles.topBar}>
+          <IconButton name="chevron.down" label="Fermer le lecteur" onPress={() => router.back()} />
+        </View>
+        <EmptyState icon="music.note" text="Rien en lecture." />
+      </Screen>
     );
   }
 
+  const art = cover(current);
   const duration = status.duration || current.duration || 0;
-  const progress = duration > 0 ? Math.min(1, status.currentTime / duration) : 0;
-  const coverSize = Math.min(width - 48, 360);
-  const upcoming = queue.slice(status.currentIndex + 1);
+  const coverSize = Math.min(width - 2 * Spacing.xl, 520);
+  const upcoming = queue.length - status.currentIndex - 1;
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-      <Pressable onPress={() => router.back()} hitSlop={12} style={styles.close}>
-        <SymbolView name="chevron.down" tintColor={Colors.text} size={22} />
-      </Pressable>
-      <FlatList
-        data={upcoming}
-        keyExtractor={(t, i) => `${t.id}-${i}`}
-        ListHeaderComponent={
-          <View style={styles.header}>
-            <Image
-              source={cover(current)}
-              style={[styles.cover, { width: coverSize, height: coverSize }]}
-              contentFit="cover"
-              transition={200}
-            />
-            <View style={styles.meta}>
-              <View style={styles.metaTexts}>
-                <Text numberOfLines={2} style={styles.title}>
-                  {current.title}
-                </Text>
-                <Pressable onPress={() => openArtistOf(current)}>
-                  <Text numberOfLines={1} style={styles.artist}>
-                    {artistLine(current)}
-                  </Text>
-                </Pressable>
-              </View>
-              <LikeButton track={current} size={26} />
-            </View>
+    <View style={styles.screen}>
+      {/* fond : la pochette floutee sous un voile, qui se fond dans le noir en bas */}
+      <View style={StyleSheet.absoluteFill} pointerEvents="none">
+        {art ? <Image source={art} style={StyleSheet.absoluteFill} contentFit="cover" blurRadius={60} /> : null}
+        <View style={[StyleSheet.absoluteFill, styles.scrim]} />
+        <View style={[StyleSheet.absoluteFill, styles.fade]} />
+      </View>
 
+      <View style={[styles.topBar, { paddingTop: insets.top + Spacing.xs }]}>
+        <IconButton
+          name="chevron.down"
+          label="Fermer le lecteur"
+          onPress={() => router.back()}
+          style={styles.topButton}
+        />
+        <View style={styles.topCenter}>
+          <Text style={styles.kicker}>En lecture</Text>
+          {current.album ? (
+            <Text numberOfLines={1} style={styles.source}>
+              {current.album}
+            </Text>
+          ) : null}
+        </View>
+        <IconButton
+          name="list.bullet"
+          label="File d’attente"
+          onPress={() => setQueueOpen(true)}
+          style={styles.topButton}
+        />
+      </View>
+
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + Spacing.xl }]}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={[styles.coverShadow, { width: coverSize, height: coverSize }]}>
+          <Image source={art} style={styles.cover} contentFit="cover" transition={250} />
+        </View>
+
+        <View style={styles.meta}>
+          <View style={styles.metaTexts}>
+            <Text numberOfLines={1} style={styles.title}>
+              {current.title}
+            </Text>
             <Pressable
-              style={styles.bar}
-              onLayout={(e: LayoutChangeEvent) => setBarWidth(e.nativeEvent.layout.width)}
-              onPress={(e) => duration > 0 && seekTo((e.nativeEvent.locationX / barWidth) * duration)}>
-              <View style={styles.barTrack}>
-                <View style={[styles.barFill, { width: `${progress * 100}%` }]} />
-              </View>
+              onPress={() => openArtistOf(current)}
+              hitSlop={6}
+              style={({ pressed }) => pressed && styles.pressed}
+            >
+              <Text numberOfLines={1} style={styles.artist}>
+                {artistLine(current)}
+              </Text>
             </Pressable>
-            <View style={styles.times}>
-              <Text style={styles.time}>{formatTime(status.currentTime)}</Text>
-              <Text style={styles.time}>{formatTime(duration)}</Text>
-            </View>
-
-            <View style={styles.controls}>
-              <Pressable onPress={previous} hitSlop={12}>
-                <SymbolView name="backward.fill" tintColor={Colors.text} size={32} />
-              </Pressable>
-              <Pressable onPress={toggle} style={styles.play}>
-                <SymbolView name={status.playing ? 'pause.fill' : 'play.fill'} tintColor={Colors.onAccent} size={30} />
-              </Pressable>
-              <Pressable onPress={next} hitSlop={12}>
-                <SymbolView name="forward.fill" tintColor={Colors.text} size={32} />
-              </Pressable>
-            </View>
-
-            {user && (
-              <View style={styles.soundRow}>
-                <Pressable
-                  style={styles.soundButton}
-                  onPress={() =>
-                    afterClose(() => router.push({ pathname: '/sound/[id]', params: { id: current.id, title: current.title } }))
-                  }>
-                  <SymbolView name="waveform" tintColor={Colors.text} size={16} />
-                  <Text style={styles.soundText}>Même son</Text>
-                </Pressable>
-                <Pressable
-                  style={styles.soundButton}
-                  onPress={() =>
-                    afterClose(() => router.push({ pathname: '/path', params: { from: current.id, title: current.title } }))
-                  }>
-                  <SymbolView name="point.topleft.down.to.point.bottomright.curvepath" tintColor={Colors.text} size={16} />
-                  <Text style={styles.soundText}>Chemin vers…</Text>
-                </Pressable>
-              </View>
-            )}
-
-            {upcoming.length > 0 && <Text style={styles.section}>À suivre</Text>}
           </View>
-        }
-        renderItem={({ item, index }) => (
-          <TrackRow track={item} onPress={() => skipTo(status.currentIndex + 1 + index)} />
+          <LikeButton track={current} size={26} />
+        </View>
+
+        <PlayerProgress currentTime={status.currentTime} duration={duration} onSeek={seekTo} />
+
+        <View style={styles.controls}>
+          <Pressable
+            onPress={previous}
+            hitSlop={12}
+            accessibilityLabel="Précédent"
+            style={({ pressed }) => [styles.skip, pressed && styles.pressed]}
+          >
+            <SymbolView name="backward.fill" tintColor={Colors.text} size={34} />
+          </Pressable>
+          <Pressable
+            onPress={toggle}
+            accessibilityLabel={status.playing ? 'Pause' : 'Lecture'}
+            style={({ pressed }) => [styles.play, pressed && styles.playPressed]}
+          >
+            {status.isBuffering && !status.playing ? (
+              <ActivityIndicator color={Colors.background} />
+            ) : (
+              <SymbolView
+                name={status.playing ? 'pause.fill' : 'play.fill'}
+                tintColor={Colors.background}
+                size={30}
+                style={status.playing ? undefined : styles.playIconNudge}
+              />
+            )}
+          </Pressable>
+          <Pressable
+            onPress={next}
+            hitSlop={12}
+            accessibilityLabel="Suivant"
+            style={({ pressed }) => [styles.skip, pressed && styles.pressed]}
+          >
+            <SymbolView name="forward.fill" tintColor={Colors.text} size={34} />
+          </Pressable>
+        </View>
+
+        {user && (
+          <View style={styles.soundRow}>
+            <Pressable
+              style={({ pressed }) => [styles.soundChip, pressed && styles.pressed]}
+              onPress={() =>
+                afterClose(() =>
+                  router.push({ pathname: '/sound/[id]', params: { id: current.id, title: current.title } }),
+                )
+              }
+            >
+              <SymbolView name="waveform" tintColor={Colors.text} size={14} />
+              <Text style={styles.soundText}>Même son</Text>
+            </Pressable>
+            <Pressable
+              style={({ pressed }) => [styles.soundChip, pressed && styles.pressed]}
+              onPress={() =>
+                afterClose(() => router.push({ pathname: '/path', params: { from: current.id, title: current.title } }))
+              }
+            >
+              <SymbolView name="point.topleft.down.to.point.bottomright.curvepath" tintColor={Colors.text} size={14} />
+              <Text style={styles.soundText}>Chemin vers…</Text>
+            </Pressable>
+          </View>
         )}
-      />
-    </SafeAreaView>
+
+        <Pressable
+          onPress={() => setQueueOpen(true)}
+          style={({ pressed }) => [styles.queueLink, pressed && styles.pressed]}
+          accessibilityLabel="Ouvrir la file d’attente"
+        >
+          <Text style={styles.queueLabel}>À suivre</Text>
+          <Text numberOfLines={1} style={styles.queueNext}>
+            {upcoming > 0
+              ? `${queue[status.currentIndex + 1].title} · ${upcoming} ${upcoming > 1 ? 'titres' : 'titre'}`
+              : 'La radio du titre prendra le relais'}
+          </Text>
+          <SymbolView name="chevron.up" tintColor={Colors.textSecondary} size={14} />
+        </Pressable>
+      </ScrollView>
+
+      {queueOpen && <PlayerQueue onClose={() => setQueueOpen(false)} />}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.background },
-  close: { padding: 16, alignSelf: 'flex-start' },
-  header: { alignItems: 'center', paddingHorizontal: 24 },
-  cover: { borderRadius: Radius.lg, backgroundColor: Colors.surfaceHigh },
-  meta: { alignSelf: 'stretch', marginTop: 24, flexDirection: 'row', alignItems: 'center', gap: 16 },
-  metaTexts: { flex: 1, minWidth: 0 },
-  title: { color: Colors.text, fontSize: 22, fontWeight: '800' },
-  artist: { color: Colors.textSecondary, fontSize: 16, marginTop: 4 },
-  bar: { alignSelf: 'stretch', paddingVertical: 12, marginTop: 16 },
-  barTrack: { height: 4, borderRadius: 2, backgroundColor: Colors.border, overflow: 'hidden' },
-  barFill: { height: 4, backgroundColor: Colors.text },
-  times: { alignSelf: 'stretch', flexDirection: 'row', justifyContent: 'space-between' },
-  time: { color: Colors.textSecondary, fontSize: 12, fontVariant: ['tabular-nums'] },
-  controls: { flexDirection: 'row', alignItems: 'center', gap: 40, marginTop: 16 },
+  scrim: { backgroundColor: Colors.scrim },
+  fade: { experimental_backgroundImage: Gradients.fadeToBackground },
+  pressed: { opacity: 0.6 },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    paddingHorizontal: Spacing.md,
+    paddingBottom: Spacing.sm,
+  },
+  topButton: { width: 44, height: 44 },
+  topCenter: { flex: 1, alignItems: 'center', minWidth: 0 },
+  kicker: { color: Colors.textSecondary, ...Type.micro },
+  source: { color: Colors.text, ...Type.caption, fontWeight: '700', marginTop: 2 },
+  content: { alignItems: 'center', paddingHorizontal: Spacing.xl, paddingTop: Spacing.lg },
+  coverShadow: {
+    borderRadius: Radius.md,
+    backgroundColor: Colors.surfaceHigh,
+    shadowColor: '#000',
+    shadowOpacity: 0.55,
+    shadowRadius: 30,
+    shadowOffset: { width: 0, height: 16 },
+  },
+  cover: { width: '100%', height: '100%', borderRadius: Radius.md },
+  meta: {
+    alignSelf: 'stretch',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.lg,
+    marginTop: Spacing.xxl,
+    marginBottom: Spacing.sm,
+  },
+  metaTexts: { flex: 1, minWidth: 0, gap: 4 },
+  title: { color: Colors.text, fontSize: 22, fontWeight: '800', letterSpacing: -0.3 },
+  artist: { color: Colors.textSecondary, ...Type.body, fontSize: 16 },
+  controls: {
+    alignSelf: 'stretch',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-evenly',
+    marginTop: Spacing.md,
+  },
+  skip: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center' },
   play: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
+    width: PLAY_SIZE,
+    height: PLAY_SIZE,
+    borderRadius: PLAY_SIZE / 2,
     backgroundColor: Colors.text,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  section: { alignSelf: 'stretch', color: Colors.text, fontSize: 18, fontWeight: '700', marginTop: 32, marginBottom: 4 },
-  hint: { color: Colors.textSecondary, textAlign: 'center', marginTop: 60 },
-  soundRow: { flexDirection: 'row', gap: 10, marginTop: 24 },
-  soundButton: {
+  playPressed: { transform: [{ scale: 0.95 }] },
+  playIconNudge: { marginLeft: 3 },
+  soundRow: { flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.xl },
+  soundChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: Colors.border,
+    paddingVertical: Spacing.sm,
+    minHeight: 36,
+    borderRadius: Radius.pill,
+    backgroundColor: 'rgba(255,255,255,0.1)',
   },
-  soundText: { color: Colors.text, fontWeight: '600', fontSize: 14 },
+  soundText: { color: Colors.text, ...Type.caption, fontWeight: '600' },
+  queueLink: {
+    alignSelf: 'stretch',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    marginTop: Spacing.xl,
+    paddingHorizontal: Spacing.lg,
+    minHeight: 52,
+    borderRadius: Radius.md,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+  },
+  queueLabel: { color: Colors.text, ...Type.headline },
+  queueNext: { flex: 1, color: Colors.textSecondary, ...Type.caption },
 });

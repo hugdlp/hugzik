@@ -1,9 +1,9 @@
-// Carte de mix : mosaique des 4 premieres pochettes, titre et artistes, comme les Daily Mix.
+// Carte de mix facon « Daily Mix » : mosaique des 4 premieres pochettes, bandeau de couleur du mix, nom gras dessous.
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Colors, Radius } from '@/constants/theme';
+import { Colors, Radius, Spacing, tileColor, Type } from '@/constants/theme';
 import { cover } from '@/lib/api';
 import type { Mix } from '@/lib/brain';
 
@@ -11,24 +11,48 @@ export function openMix(m: Mix) {
   router.push({ pathname: '/mix/[id]', params: { id: m.id, title: m.title } });
 }
 
-export function MixCard({ mix, size = 150 }: { mix: Mix; size?: number }) {
-  const covers = mix.tracks
-    .map(cover)
-    .filter((c): c is string => !!c)
-    .slice(0, 4);
+/** Pochettes distinctes d'un mix (4 max), pour les mosaiques. */
+export function mixCovers(mix: Mix, max = 4): string[] {
+  const seen = new Set<string>();
+  for (const t of mix.tracks) {
+    const c = cover(t);
+    if (c && !seen.has(c)) seen.add(c);
+    if (seen.size >= max) break;
+  }
+  return [...seen];
+}
+
+/** Mosaique 2x2 (ou une seule pochette s'il y en a moins de 4). */
+export function MixMosaic({ mix, size, radius = 0 }: { mix: Mix; size: number; radius?: number }) {
+  const covers = mixCovers(mix);
   const half = size / 2;
   return (
-    <Pressable onPress={() => openMix(mix)} style={{ width: size }}>
-      <View style={[styles.mosaic, { width: size, height: size }]}>
-        {covers.map((c, i) => (
-          <Image key={i} source={c} style={{ width: half, height: half }} contentFit="cover" />
-        ))}
-        <View style={styles.badge}>
-          <Text numberOfLines={2} style={styles.badgeText}>
+    <View style={[styles.mosaic, { width: size, height: size, borderRadius: radius }]}>
+      {covers.length >= 4 ? (
+        covers.map((c, i) => <Image key={i} source={c} style={{ width: half, height: half }} contentFit="cover" />)
+      ) : covers.length ? (
+        <Image source={covers[0]} style={{ width: size, height: size }} contentFit="cover" />
+      ) : null}
+    </View>
+  );
+}
+
+export function MixCard({ mix, size = 160 }: { mix: Mix; size?: number }) {
+  const color = tileColor(mix.title);
+  return (
+    <Pressable onPress={() => openMix(mix)} style={({ pressed }) => [{ width: size }, pressed && styles.pressed]}>
+      <View style={styles.art}>
+        <MixMosaic mix={mix} size={size} />
+        {/* bandeau de couleur du mix, avec son nom, comme les Daily Mix */}
+        <View style={[styles.band, { backgroundColor: color }]}>
+          <Text numberOfLines={1} style={styles.bandText}>
             {mix.title}
           </Text>
         </View>
       </View>
+      <Text numberOfLines={1} style={styles.title}>
+        {mix.title}
+      </Text>
       <Text numberOfLines={2} style={styles.subtitle}>
         {mix.subtitle}
       </Text>
@@ -37,21 +61,18 @@ export function MixCard({ mix, size = 150 }: { mix: Mix; size?: number }) {
 }
 
 const styles = StyleSheet.create({
-  mosaic: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    borderRadius: Radius.md,
-    overflow: 'hidden',
-    backgroundColor: Colors.surfaceHigh,
-  },
-  badge: {
+  pressed: { opacity: 0.7, transform: [{ scale: 0.97 }] },
+  art: { borderRadius: Radius.sm, overflow: 'hidden', backgroundColor: Colors.surfaceHigh },
+  mosaic: { flexDirection: 'row', flexWrap: 'wrap', overflow: 'hidden', backgroundColor: Colors.surfaceHigh },
+  band: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
-    padding: 8,
-    backgroundColor: '#000a',
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 6,
   },
-  badgeText: { color: Colors.text, fontWeight: '800', fontSize: 14 },
-  subtitle: { color: Colors.textSecondary, fontSize: 12, marginTop: 6 },
+  bandText: { color: Colors.text, ...Type.micro },
+  title: { color: Colors.text, fontSize: 14, fontWeight: '700', marginTop: Spacing.sm },
+  subtitle: { color: Colors.textSecondary, fontSize: 12, fontWeight: '500', lineHeight: 16, marginTop: 2 },
 });

@@ -1,14 +1,11 @@
 // Brique 6 : le fil des potes (decouvertes, en boucle, likes, albums notes). Jamais ses propres ecoutes.
 import { useQuery } from '@tanstack/react-query';
-import { router } from 'expo-router';
-import { SymbolView } from 'expo-symbols';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { RefreshControl, ScrollView } from 'react-native';
 
 import { TrackCard } from '@/components/cards';
-import { MiniPlayer } from '@/components/mini-player';
 import { RecordTile, stars } from '@/components/rym';
 import { Shelf } from '@/components/shelf';
+import { EmptyState, Loading, Screen, TopBar, useChromeInset } from '@/components/ui';
 import { Colors } from '@/constants/theme';
 import { friendsFeed, type FeedTrack } from '@/lib/brain';
 import { usePlayer } from '@/lib/player';
@@ -46,24 +43,20 @@ function TrackShelf({
 
 export default function FriendsScreen() {
   const q = useQuery({ queryKey: ['brain', 'friends'], queryFn: friendsFeed, staleTime: 60_000 });
+  const bottom = useChromeInset();
   const d = q.data;
   const empty = d && !d.discoveries.length && !d.loops.length && !d.likes.length && !d.ratings.length;
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top']}>
-      <View style={styles.top}>
-        <Pressable onPress={() => router.back()} hitSlop={12}>
-          <SymbolView name="chevron.left" tintColor={Colors.text} size={22} />
-        </Pressable>
-        <Text style={styles.heading}>Les potes</Text>
-      </View>
+    <Screen>
+      <TopBar title="Les potes" />
       {q.isLoading ? (
-        <ActivityIndicator style={styles.loading} color={Colors.textSecondary} />
+        <Loading />
       ) : q.isError ? (
-        <Text style={styles.empty}>Fil indisponible : {String(q.error.message)}</Text>
+        <EmptyState icon="exclamationmark.triangle" title="Fil indisponible" text={String(q.error.message)} />
       ) : (
         <ScrollView
-          contentContainerStyle={styles.content}
+          contentContainerStyle={{ paddingBottom: bottom }}
           refreshControl={
             <RefreshControl
               refreshing={q.isRefetching}
@@ -75,7 +68,7 @@ export default function FriendsScreen() {
           {d && (
             <>
               <TrackShelf
-                title="Ce qu'ils découvrent"
+                title="Ce qu’ils découvrent"
                 subtitle="Un artiste écouté en entier pour la première fois cette semaine"
                 items={d.discoveries}
                 caption={(i) => `${i.who} · ${day(i.at)}`}
@@ -98,31 +91,26 @@ export default function FriendsScreen() {
                     <RecordTile
                       key={`${r.who}-${r.album.mbid}`}
                       album={{ ...r.album, why: `${r.who} · ${stars(r.rating)} ★` }}
+                      width={150}
                     />
                   ))}
                 </Shelf>
               )}
               {empty && (
-                <Text style={styles.empty}>
-                  {d.friends === 0
-                    ? 'Pas encore de potes sur hugzik : invite-les avec scripts\\invite.ps1.'
-                    : 'Rien de neuf chez les potes pour l’instant. Leurs découvertes, titres en boucle, likes et notes apparaîtront ici.'}
-                </Text>
+                <EmptyState
+                  icon="person.2"
+                  title={d.friends === 0 ? 'Pas encore de potes' : 'Rien de neuf'}
+                  text={
+                    d.friends === 0
+                      ? 'Pas encore de potes sur hugzik : invite-les avec scripts\\invite.ps1.'
+                      : 'Rien de neuf chez les potes pour l’instant. Leurs découvertes, titres en boucle, likes et notes apparaîtront ici.'
+                  }
+                />
               )}
             </>
           )}
         </ScrollView>
       )}
-      <MiniPlayer />
-    </SafeAreaView>
+    </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Colors.background },
-  top: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 8 },
-  heading: { flex: 1, color: Colors.text, fontSize: 24, fontWeight: '800' },
-  content: { paddingBottom: 24 },
-  loading: { marginTop: 40 },
-  empty: { color: Colors.textSecondary, textAlign: 'center', paddingHorizontal: 32, marginTop: 40, lineHeight: 20 },
-});

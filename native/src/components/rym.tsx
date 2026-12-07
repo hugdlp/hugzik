@@ -1,10 +1,12 @@
 // Briques visuelles de l'exploration facon Rate Your Music : etoiles 1/2 a 5, puces de genre, tuiles d'album.
 import { Image } from 'expo-image';
+import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Colors, Radius } from '@/constants/theme';
+import { Chip } from '@/components/ui';
+import { Colors, Radius, Spacing, Type } from '@/constants/theme';
 import type { AlbumRef, GenreRef } from '@/lib/brain';
 
 /** Note en demi-etoiles (1 a 10) affichee sur 5. */
@@ -17,9 +19,21 @@ export function formatListeners(n: number | undefined): string {
 }
 
 /** Etoiles a toucher : moitie gauche = demi-etoile. Toucher la note actuelle la retire. */
-export function StarRating({ value, onChange, size = 30 }: { value: number | null; onChange?: (v: number | null) => void; size?: number }) {
+export function StarRating({
+  value,
+  onChange,
+  size = 32,
+}: {
+  value: number | null;
+  onChange?: (v: number | null) => void;
+  size?: number;
+}) {
+  const pick = (v: number) => {
+    void Haptics.selectionAsync();
+    onChange?.(value === v ? null : v);
+  };
   return (
-    <View style={styles.stars}>
+    <View style={[styles.stars, { gap: Math.round(size * 0.18) }]}>
       {[1, 2, 3, 4, 5].map((i) => {
         const full = (value ?? 0) >= i * 2;
         const half = !full && (value ?? 0) === i * 2 - 1;
@@ -27,13 +41,23 @@ export function StarRating({ value, onChange, size = 30 }: { value: number | nul
           <View key={i} style={{ width: size, height: size }}>
             <SymbolView
               name={full ? 'star.fill' : half ? 'star.leadinghalf.filled' : 'star'}
-              tintColor={full || half ? Colors.accent : Colors.textSecondary}
+              tintColor={full || half ? Colors.accent : Colors.textMuted}
               size={size}
             />
             {onChange && (
               <View style={styles.halves}>
-                <Pressable style={styles.half} onPress={() => onChange(value === i * 2 - 1 ? null : i * 2 - 1)} />
-                <Pressable style={styles.half} onPress={() => onChange(value === i * 2 ? null : i * 2)} />
+                <Pressable
+                  style={styles.half}
+                  hitSlop={{ top: 8, bottom: 8 }}
+                  accessibilityLabel={`${stars(i * 2 - 1)} étoile`}
+                  onPress={() => pick(i * 2 - 1)}
+                />
+                <Pressable
+                  style={styles.half}
+                  hitSlop={{ top: 8, bottom: 8 }}
+                  accessibilityLabel={`${i} étoile${i > 1 ? 's' : ''}`}
+                  onPress={() => pick(i * 2)}
+                />
               </View>
             )}
           </View>
@@ -47,12 +71,11 @@ export function GenreChips({ genres }: { genres: GenreRef[] }) {
   return (
     <View style={styles.chips}>
       {genres.map((g) => (
-        <Pressable
+        <Chip
           key={g.mbid}
-          style={styles.chip}
-          onPress={() => router.push({ pathname: '/genre/[mbid]', params: { mbid: g.mbid } })}>
-          <Text style={styles.chipText}>{g.name}</Text>
-        </Pressable>
+          label={g.name}
+          onPress={() => router.push({ pathname: '/genre/[mbid]', params: { mbid: g.mbid } })}
+        />
       ))}
     </View>
   );
@@ -63,16 +86,28 @@ export function openRecord(mbid: string) {
 }
 
 /** Tuile d'album MusicBrainz (pochette Cover Art Archive), avec le « pourquoi » des terriers. */
-export function RecordTile({ album, width = 140, showListeners }: { album: AlbumRef; width?: number; showListeners?: boolean }) {
+export function RecordTile({
+  album,
+  width = 150,
+  showListeners,
+}: {
+  album: AlbumRef;
+  width?: number;
+  showListeners?: boolean;
+}) {
   return (
-    <Pressable onPress={() => openRecord(album.mbid)} style={{ width }}>
+    <Pressable
+      onPress={() => openRecord(album.mbid)}
+      style={({ pressed }) => [{ width }, pressed && styles.pressed]}
+      accessibilityLabel={`${album.title}, ${album.artist}`}
+    >
       <View style={[styles.cover, { width, height: width }]}>
         <Text style={styles.coverFallback} numberOfLines={3}>
           {album.title}
         </Text>
         <Image source={album.cover} style={StyleSheet.absoluteFill} contentFit="cover" transition={150} />
       </View>
-      <Text numberOfLines={1} style={styles.title}>
+      <Text numberOfLines={2} style={styles.title}>
         {album.title}
       </Text>
       <Text numberOfLines={1} style={styles.subtitle}>
@@ -83,7 +118,7 @@ export function RecordTile({ album, width = 140, showListeners }: { album: Album
           {album.why}
         </Text>
       ) : showListeners ? (
-        <Text numberOfLines={1} style={styles.why}>
+        <Text numberOfLines={1} style={styles.listeners}>
           {formatListeners(album.listeners)}
         </Text>
       ) : null}
@@ -92,22 +127,22 @@ export function RecordTile({ album, width = 140, showListeners }: { album: Album
 }
 
 const styles = StyleSheet.create({
-  stars: { flexDirection: 'row', gap: 6 },
+  stars: { flexDirection: 'row' },
   halves: { ...StyleSheet.absoluteFill, flexDirection: 'row' },
   half: { flex: 1 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: Colors.surfaceHigh },
-  chipText: { color: Colors.text, fontWeight: '600', fontSize: 13 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
+  pressed: { opacity: 0.7, transform: [{ scale: 0.97 }] },
   cover: {
-    borderRadius: Radius.md,
+    borderRadius: Radius.sm,
     backgroundColor: Colors.surfaceHigh,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 10,
+    padding: Spacing.md,
   },
-  coverFallback: { color: Colors.textSecondary, fontWeight: '700', textAlign: 'center' },
-  title: { color: Colors.text, fontSize: 14, fontWeight: '600', marginTop: 8 },
-  subtitle: { color: Colors.textSecondary, fontSize: 12, marginTop: 2 },
-  why: { color: Colors.accent, fontSize: 12, marginTop: 3 },
+  coverFallback: { color: Colors.textSecondary, ...Type.caption, fontWeight: '700', textAlign: 'center' },
+  title: { color: Colors.text, ...Type.caption, fontSize: 14, fontWeight: '700', marginTop: Spacing.sm },
+  subtitle: { color: Colors.textSecondary, ...Type.caption, marginTop: 2 },
+  why: { color: Colors.accent, ...Type.caption, fontSize: 12, fontWeight: '600', opacity: 0.85, marginTop: Spacing.xs },
+  listeners: { color: Colors.textMuted, ...Type.caption, fontSize: 12, marginTop: Spacing.xs },
 });

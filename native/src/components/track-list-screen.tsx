@@ -1,74 +1,109 @@
-// Ecran de liste de titres (likes, recents) : en-tete avec retour, liste jouable, mini lecteur.
+// Page de liste de titres (likes, recents, mix) : en-tete plein bord, actions (aleatoire, lecture), lignes de titres.
 import { useQuery } from '@tanstack/react-query';
-import { router } from 'expo-router';
-import { SymbolView } from 'expo-symbols';
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import type { ReactNode } from 'react';
+import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 
-import { MiniPlayer } from '@/components/mini-player';
 import { TrackRow } from '@/components/track-row';
-import { Colors, Radius } from '@/constants/theme';
+import { EmptyState, HeroHeader, IconButton, ListPlayButton, Loading, Screen, useChromeInset } from '@/components/ui';
+import { Colors, Spacing } from '@/constants/theme';
 import type { Track } from '@/lib/api';
 import { usePlayer } from '@/lib/player';
 
-type Props = { title: string; queryKey: string[]; load: () => Promise<Track[]>; empty: string };
+/** Ce que l'en-tete affiche, eventuellement tire des donnees chargees (ex. la mosaique d'un mix). */
+export type TrackListHero = {
+  /** image floutee en fond de l'en-tete (et pochette si pas d'`art`) */
+  image?: string | null;
+  /** couleur de fond quand il n'y a pas d'image */
+  tint?: string;
+  kicker?: string;
+  /** ligne sous le titre, avant le compteur de titres */
+  meta?: string;
+  /** remplace la pochette (tuile degradee, mosaique...) */
+  art?: ReactNode;
+};
 
-export function TrackListScreen({ title, queryKey, load, empty }: Props) {
+type Props<T> = TrackListHero & {
+  title: string;
+  queryKey: readonly unknown[];
+  load: () => Promise<T>;
+  empty: string;
+  /** titres des donnees chargees ; par defaut les donnees sont deja la liste */
+  tracksOf?: (data: T) => Track[];
+  /** complete l'en-tete a partir des donnees chargees */
+  heroOf?: (data: T | undefined, tracks: Track[]) => TrackListHero;
+};
+
+function shuffled<X>(list: X[]): X[] {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+export function TrackListScreen<T = Track[]>({ title, queryKey, load, empty, tracksOf, heroOf, ...fixed }: Props<T>) {
   const { playList, current } = usePlayer();
+  const inset = useChromeInset();
   const q = useQuery({ queryKey, queryFn: load, staleTime: 0 });
-  const tracks = q.data ?? [];
+  const tracks: Track[] = q.data === undefined ? [] : tracksOf ? tracksOf(q.data) : (q.data as unknown as Track[]);
+  const hero = { ...fixed, ...heroOf?.(q.data, tracks) };
+  const ids = tracks.map((t) => t.id);
+  const count = tracks.length ? `${tracks.length} ${tracks.length > 1 ? 'titres' : 'titre'}` : undefined;
+  const meta = [hero.meta, count].filter(Boolean).join(' · ') || undefined;
+
+  const header = (
+    <HeroHeader image={hero.image} tint={hero.tint} kicker={hero.kicker} art={hero.art} title={title} meta={meta}>
+      {tracks.length > 0 ? (
+        <>
+          <IconButton
+            name="shuffle"
+            size={24}
+            color={Colors.textSecondary}
+            label="Lecture aléatoire"
+            onPress={() => playList(shuffled(tracks), 0)}
+          />
+          <View style={styles.flex} />
+          <ListPlayButton ids={ids} onPlay={() => playList(tracks, 0)} />
+        </>
+      ) : null}
+    </HeroHeader>
+  );
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top']}>
-      <View style={styles.top}>
-        <Pressable onPress={() => router.back()} hitSlop={12}>
-          <SymbolView name="chevron.left" tintColor={Colors.text} size={22} />
-        </Pressable>
-        <Text style={styles.heading}>{title}</Text>
-        {tracks.length > 0 && (
-          <Pressable onPress={() => playList(tracks, 0)} style={styles.play} accessibilityLabel="Tout lire">
-            <SymbolView name="play.fill" tintColor={Colors.onAccent} size={18} />
-          </Pressable>
+    <Screen top={false}>
+      <FlatList
+        data={q.isLoading || q.isError ? [] : tracks}
+        keyExtractor={(t, i) => `${t.id}-${i}`}
+        contentContainerStyle={{ paddingBottom: inset }}
+        refreshControl={
+          <RefreshControl
+            refreshing={q.isRefetching}
+            onRefresh={() => void q.refetch()}
+            tintColor={Colors.textSecondary}
+          />
+        }
+        ListHeaderComponent={header}
+        renderItem={({ item, index }) => (
+          // comme une playlist : on joue ce titre puis la suite de la liste
+          <TrackRow track={item} active={item.id === current?.id} onPress={() => playList(tracks, index)} />
         )}
-      </View>
-      {q.isLoading ? (
-        <ActivityIndicator style={styles.center} color={Colors.textSecondary} />
-      ) : q.isError ? (
-        <Text style={[styles.center, styles.error]}>Impossible de charger : {String(q.error.message)}</Text>
-      ) : (
-        <FlatList
-          style={styles.list}
-          data={tracks}
-          keyExtractor={(t) => t.id}
-          refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => void q.refetch()} tintColor={Colors.textSecondary} />}
-          renderItem={({ item, index }) => (
-            // comme une playlist Spotify : on joue ce titre puis la suite de la liste
-            <TrackRow track={item} active={item.id === current?.id} onPress={() => playList(tracks, index)} />
-          )}
-          ListHeaderComponent={tracks.length ? <Text style={styles.count}>{tracks.length} titres</Text> : undefined}
-          ListEmptyComponent={<Text style={[styles.center, styles.hint]}>{empty}</Text>}
-        />
-      )}
-      <MiniPlayer />
-    </SafeAreaView>
+        ListEmptyComponent={
+          q.isLoading ? (
+            <Loading />
+          ) : q.isError ? (
+            <EmptyState icon="exclamationmark.triangle" text={`Impossible de charger : ${q.error.message}`} />
+          ) : (
+            <EmptyState icon="music.note" text={empty} />
+          )
+        }
+        ListFooterComponent={<View style={styles.footer} />}
+      />
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Colors.background },
-  top: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 8 },
-  heading: { flex: 1, color: Colors.text, fontSize: 24, fontWeight: '800' },
-  play: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: Colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  list: { flex: 1 },
-  count: { color: Colors.textSecondary, paddingHorizontal: 16, paddingBottom: 4, fontSize: 13 },
-  center: { marginTop: 40, alignSelf: 'center', textAlign: 'center', paddingHorizontal: 24, borderRadius: Radius.sm },
-  hint: { color: Colors.textSecondary },
-  error: { color: Colors.danger },
+  flex: { flex: 1 },
+  footer: { height: Spacing.lg },
 });

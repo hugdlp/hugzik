@@ -3,19 +3,30 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
-import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { MiniPlayer } from '@/components/mini-player';
-import { formatListeners, GenreChips, RecordTile, StarRating, stars } from '@/components/rym';
+import { RecordArtistLink } from '@/components/record-artist-link';
+import { RecordRatingCard } from '@/components/record-rating-card';
+import { formatListeners, GenreChips, RecordTile } from '@/components/rym';
 import { Shelf } from '@/components/shelf';
-import { Colors, Radius } from '@/constants/theme';
+import {
+  EmptyState,
+  HeroHeader,
+  IconButton,
+  PlayButton,
+  Screen,
+  SectionHeader,
+  TopBar,
+  useChromeInset,
+} from '@/components/ui';
+import { Colors, Radius, Spacing, Type } from '@/constants/theme';
 import { albumPage } from '@/lib/api';
 import { rateRecord, recordPage, recordYoutubeAlbum, type RecordPage } from '@/lib/brain';
 import { openArtistByName } from '@/lib/navigation';
 import { usePlayer } from '@/lib/player';
+
+const COVER = 232;
 
 export default function RecordScreen() {
   const { mbid } = useLocalSearchParams<{ mbid: string }>();
@@ -23,6 +34,7 @@ export default function RecordScreen() {
   const key = ['brain', 'record', mbid];
   const q = useQuery({ queryKey: key, queryFn: () => recordPage(mbid), staleTime: 3600_000 });
   const { playList } = usePlayer();
+  const bottom = useChromeInset();
   const [listen, setListen] = useState<'idle' | 'busy' | 'missing'>('idle');
 
   const rate = useMutation({
@@ -56,145 +68,113 @@ export default function RecordScreen() {
   };
 
   const r = q.data;
-  return (
-    <SafeAreaView style={styles.screen} edges={['top']}>
-      <Pressable onPress={() => router.back()} hitSlop={12} style={styles.back}>
-        <SymbolView name="chevron.left" tintColor={Colors.text} size={22} />
-      </Pressable>
-      {!r ? (
-        q.isError ? (
-          <Text style={styles.hint}>Album indisponible : {String(q.error.message)}</Text>
+  if (!r) {
+    return (
+      <Screen>
+        <TopBar />
+        {q.isError ? (
+          <EmptyState icon="exclamationmark.triangle" title="Album indisponible" text={String(q.error.message)} />
         ) : (
           <View style={styles.center}>
             <ActivityIndicator color={Colors.textSecondary} />
             <Text style={styles.hint}>Première ouverture : MusicBrainz et Wikidata (jusqu’à une minute).</Text>
           </View>
-        )
-      ) : (
-        <ScrollView contentContainerStyle={styles.content}>
-          <View style={styles.header}>
+        )}
+      </Screen>
+    );
+  }
+
+  const cover = r.cover.replace('front-250', 'front-500');
+  const kicker = [r.type || 'Album', r.year].filter(Boolean).join(' · ');
+  const meta = [r.artist, r.label, r.country, formatListeners(r.listeners)].filter(Boolean).join(' · ');
+
+  return (
+    <Screen top={false}>
+      <ScrollView contentContainerStyle={{ paddingBottom: bottom }}>
+        <HeroHeader
+          image={cover}
+          kicker={kicker}
+          title={r.title}
+          meta={meta}
+          art={
             <View style={styles.cover}>
-              <Text style={styles.coverFallback}>{r.title}</Text>
-              <Image source={r.cover.replace('front-250', 'front-500')} style={StyleSheet.absoluteFill} contentFit="cover" />
-            </View>
-            <Text style={styles.title}>{r.title}</Text>
-            <Pressable onPress={() => void openArtistByName(r.artist)}>
-              <Text style={styles.artist}>{r.artist}</Text>
-            </Pressable>
-            <Text style={styles.meta}>
-              {[r.type, r.year, r.label, r.country].filter(Boolean).join(' · ')}
-            </Text>
-            <Text style={styles.meta}>{formatListeners(r.listeners)}</Text>
-          </View>
-
-          <View style={styles.actions}>
-            <Pressable style={styles.play} onPress={play} disabled={listen === 'busy'}>
-              {listen === 'busy' ? (
-                <ActivityIndicator color={Colors.onAccent} />
-              ) : (
-                <>
-                  <SymbolView name="play.fill" tintColor={Colors.onAccent} size={18} />
-                  <Text style={styles.playText}>Écouter l’album</Text>
-                </>
-              )}
-            </Pressable>
-            <Pressable style={styles.ghost} onPress={openYoutube} accessibilityLabel="Voir les titres">
-              <SymbolView name="list.bullet" tintColor={Colors.text} size={18} />
-            </Pressable>
-          </View>
-          {listen === 'missing' && <Text style={styles.hint}>Introuvable sur YouTube Music.</Text>}
-
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Ta note</Text>
-            <StarRating value={r.myRating} onChange={(v) => rate.mutate(v)} />
-            {r.average != null && (
-              <Text style={styles.meta}>
-                Moyenne des potes : {r.average.toLocaleString('fr-FR')} / 5 ({r.friends.length + (r.myRating ? 1 : 0)} notes)
+              <Text style={styles.coverFallback} numberOfLines={4}>
+                {r.title}
               </Text>
-            )}
-            {r.friends.map((f) => (
-              <View key={f.name} style={styles.friend}>
-                <Text style={styles.friendName}>{f.name}</Text>
-                <StarRating value={f.rating} size={16} />
-                <Text style={styles.friendScore}>{stars(f.rating)}</Text>
-              </View>
-            ))}
-          </View>
+              <Image source={cover} style={StyleSheet.absoluteFill} contentFit="cover" transition={200} />
+            </View>
+          }
+        >
+          <RecordArtistLink name={r.artist} onPress={() => void openArtistByName(r.artist)} />
+          <IconButton
+            name="list.bullet"
+            label="Voir les titres"
+            size={22}
+            color={Colors.textSecondary}
+            onPress={openYoutube}
+          />
+          <View style={styles.flex} />
+          <PlayButton label="Écouter l’album" loading={listen === 'busy'} onPress={() => void play()} />
+        </HeroHeader>
+        {listen === 'missing' && <Text style={[styles.hint, styles.left]}>Introuvable sur YouTube Music.</Text>}
 
-          {r.genres.length > 0 && (
+        <View style={styles.section}>
+          <RecordRatingCard
+            myRating={r.myRating}
+            average={r.average}
+            friends={r.friends}
+            onRate={(v) => rate.mutate(v)}
+          />
+        </View>
+
+        {r.genres.length > 0 && (
+          <View style={styles.section}>
+            <SectionHeader title="Genres" />
             <View style={styles.pad}>
-              <Text style={styles.section}>Genres</Text>
               <GenreChips genres={r.genres} />
             </View>
-          )}
+          </View>
+        )}
 
-          {r.holes.map((h) => (
-            <Shelf key={h.title} title={h.title}>
-              {h.items.map((a) => (
-                <RecordTile key={a.mbid} album={a} />
-              ))}
-            </Shelf>
-          ))}
-          {r.holes.length === 0 && (
-            <Text style={[styles.hint, styles.left]}>
-              Pas encore de terriers pour cet album (il n’est pas sur Wikidata) : creuse par ses genres.
-            </Text>
-          )}
-        </ScrollView>
-      )}
-      <MiniPlayer />
-    </SafeAreaView>
+        {r.holes.map((h) => (
+          <Shelf key={h.title} title={h.title}>
+            {h.items.map((a) => (
+              <RecordTile key={a.mbid} album={a} />
+            ))}
+          </Shelf>
+        ))}
+        {r.holes.length === 0 && (
+          <Text style={[styles.hint, styles.left, styles.section]}>
+            Pas encore de terriers pour cet album (il n’est pas sur Wikidata) : creuse par ses genres.
+          </Text>
+        )}
+      </ScrollView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Colors.background },
-  back: { paddingHorizontal: 16, paddingVertical: 8, alignSelf: 'flex-start' },
-  center: { marginTop: 60, alignItems: 'center', gap: 12, paddingHorizontal: 24 },
-  content: { paddingBottom: 32 },
-  header: { alignItems: 'center', paddingHorizontal: 24, gap: 4 },
+  flex: { flex: 1 },
+  center: { marginTop: 56, alignItems: 'center', gap: Spacing.md, paddingHorizontal: Spacing.xl },
   cover: {
-    width: 240,
-    height: 240,
-    borderRadius: Radius.lg,
+    width: COVER,
+    height: COVER,
+    borderRadius: Radius.sm,
     backgroundColor: Colors.surfaceHigh,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 16,
-    marginBottom: 12,
+    padding: Spacing.lg,
   },
-  coverFallback: { color: Colors.textSecondary, fontWeight: '800', fontSize: 18, textAlign: 'center' },
-  title: { color: Colors.text, fontSize: 24, fontWeight: '900', textAlign: 'center' },
-  artist: { color: Colors.text, fontSize: 16, fontWeight: '600' },
-  meta: { color: Colors.textSecondary, fontSize: 13, textAlign: 'center' },
-  actions: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, marginTop: 18 },
-  play: {
-    flex: 1,
-    flexDirection: 'row',
-    gap: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 13,
-    borderRadius: 999,
-    backgroundColor: Colors.accent,
+  coverFallback: {
+    color: Colors.textSecondary,
+    ...Type.headline,
+    fontSize: 18,
+    fontWeight: '800',
+    textAlign: 'center',
   },
-  playText: { color: Colors.onAccent, fontWeight: '800', fontSize: 15 },
-  ghost: {
-    width: 50,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  card: { margin: 16, padding: 16, borderRadius: Radius.lg, backgroundColor: Colors.surface, gap: 10, alignItems: 'flex-start' },
-  cardTitle: { color: Colors.text, fontSize: 17, fontWeight: '800' },
-  friend: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  friendName: { color: Colors.text, fontWeight: '600', minWidth: 80 },
-  friendScore: { color: Colors.textSecondary, fontVariant: ['tabular-nums'] },
-  pad: { paddingHorizontal: 16 },
-  section: { color: Colors.text, fontSize: 20, fontWeight: '800', marginBottom: 10 },
-  hint: { color: Colors.textSecondary, fontSize: 14, textAlign: 'center', paddingHorizontal: 24, marginTop: 8 },
-  left: { textAlign: 'left', paddingHorizontal: 16, marginTop: 24 },
+  section: { marginTop: Spacing.xxl },
+  pad: { paddingHorizontal: Spacing.lg },
+  hint: { color: Colors.textSecondary, ...Type.caption, fontSize: 14, textAlign: 'center', lineHeight: 20 },
+  left: { textAlign: 'left', paddingHorizontal: Spacing.lg, marginTop: Spacing.md },
 });

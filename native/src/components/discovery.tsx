@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Colors, Radius } from '@/constants/theme';
+import { Colors, Radius, Spacing, Type } from '@/constants/theme';
 import { radio, type DiscoveryMode } from '@/lib/brain';
 import { usePlayer } from '@/lib/player';
 
@@ -43,7 +43,13 @@ export function DiscoverySlider() {
   return (
     <View style={styles.segment}>
       {MODES.map((m) => (
-        <Pressable key={m.mode} onPress={() => setMode(m.mode)} style={[styles.option, mode === m.mode && styles.selected]}>
+        <Pressable
+          key={m.mode}
+          onPress={() => setMode(m.mode)}
+          accessibilityRole="button"
+          accessibilityState={{ selected: mode === m.mode }}
+          style={({ pressed }) => [styles.option, mode === m.mode && styles.selected, pressed && styles.pressed]}
+        >
           <Text style={[styles.optionText, mode === m.mode && styles.selectedText]}>{m.label}</Text>
         </Pressable>
       ))}
@@ -77,10 +83,15 @@ export function useRadio() {
 }
 
 const styles = StyleSheet.create({
-  segment: { flexDirection: 'row', backgroundColor: Colors.surfaceHigh, borderRadius: 999, padding: 3 },
-  option: { flex: 1, paddingVertical: 8, borderRadius: 999, alignItems: 'center' },
+  segment: {
+    flexDirection: 'row',
+    backgroundColor: Colors.surfaceHigh,
+    borderRadius: Radius.pill,
+    padding: Spacing.xs,
+  },
+  option: { flex: 1, height: 36, borderRadius: Radius.pill, alignItems: 'center', justifyContent: 'center' },
   selected: { backgroundColor: Colors.text },
-  optionText: { color: Colors.textSecondary, fontWeight: '600', fontSize: 14 },
-  selectedText: { color: Colors.onAccent },
-  radius: { borderRadius: Radius.md },
+  pressed: { opacity: 0.7 },
+  optionText: { color: Colors.textSecondary, ...Type.caption, fontWeight: '700' },
+  selectedText: { color: Colors.background },
 });

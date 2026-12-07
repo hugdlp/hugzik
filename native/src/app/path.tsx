@@ -1,21 +1,42 @@
 // Chemin entre deux titres : on choisit l'arrivee (likes ou recents), le cerveau trace un enchainement par le son.
 import { useQuery } from '@tanstack/react-query';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { FlatList, StyleSheet, Text, View } from 'react-native';
 
-import { MiniPlayer } from '@/components/mini-player';
+import { AnalysisWait, PlaceholderArt, SearchField } from '@/components/explore-ui';
 import { TrackRow } from '@/components/track-row';
-import { Colors, Radius } from '@/constants/theme';
-import type { Track } from '@/lib/api';
+import { Chip, EmptyState, HeroHeader, ListPlayButton, Loading, Screen, useChromeInset } from '@/components/ui';
+import { Colors, Spacing, Type } from '@/constants/theme';
+import { cover, type Track } from '@/lib/api';
 import { likedTracks, recentTracks, soundPath } from '@/lib/brain';
 import { usePlayer } from '@/lib/player';
+
+const DOT = 26;
+
+/** Pastille d'etape et fil vertical qui relie le depart a l'arrivee. */
+function Step({ n, first, last }: { n: number; first: boolean; last: boolean }) {
+  return (
+    <View style={styles.step}>
+      <View style={[styles.wire, first && styles.wireFirst, last && styles.wireLast]} />
+      <View style={[styles.dot, (first || last) && styles.dotEnd]}>
+        {first ? (
+          <SymbolView name="play.fill" tintColor={Colors.onAccent} size={10} />
+        ) : last ? (
+          <SymbolView name="flag.fill" tintColor={Colors.onAccent} size={11} />
+        ) : (
+          <Text style={styles.dotText}>{n}</Text>
+        )}
+      </View>
+    </View>
+  );
+}
 
 export default function PathScreen() {
   const { from, title } = useLocalSearchParams<{ from: string; title?: string }>();
   const { playList, current } = usePlayer();
+  const bottom = useChromeInset();
   const [to, setTo] = useState<Track | null>(null);
   const [filter, setFilter] = useState('');
 
@@ -36,104 +57,138 @@ export default function PathScreen() {
   });
   const p = path.data;
 
-  return (
-    <SafeAreaView style={styles.screen} edges={['top']}>
-      <View style={styles.top}>
-        <Pressable onPress={() => (to ? setTo(null) : router.back())} hitSlop={12}>
-          <SymbolView name="chevron.left" tintColor={Colors.text} size={22} />
-        </Pressable>
-        <View style={styles.texts}>
-          <Text style={styles.heading}>Chemin</Text>
-          <Text numberOfLines={1} style={styles.sub}>
-            de {title ?? 'ce titre'}
-            {to ? ` à ${to.title}` : ' vers…'}
-          </Text>
-        </View>
-        {p?.status === 'ready' && (
-          <Pressable onPress={() => playList(p.tracks, 0)} style={styles.play} accessibilityLabel="Lire le chemin">
-            <SymbolView name="play.fill" tintColor={Colors.onAccent} size={18} />
-          </Pressable>
-        )}
-      </View>
+  // pochette du depart : le premier titre du chemin, sinon celui qui joue (on vient du lecteur)
+  const start = p?.status === 'ready' ? p.tracks[0] : current?.id === from ? current : null;
+  const image = start ? cover(start) : null;
 
-      {!to ? (
+  const hero = (
+    <HeroHeader
+      image={image}
+      art={image ? undefined : <PlaceholderArt icon="point.topleft.down.to.point.bottomright.curvepath" />}
+      kicker="Chemin"
+      title={to ? `Vers ${to.title}` : 'Chemin vers…'}
+      meta={`De ${title ?? 'ce titre'}${to ? '' : ' : choisis l’arrivée dans tes likes et tes écoutes'}`}
+    >
+      {to ? (
         <>
-          <TextInput
-            value={filter}
-            onChangeText={setFilter}
-            placeholder="Choisis l’arrivée dans tes likes et tes écoutes"
-            placeholderTextColor={Colors.textSecondary}
-            style={styles.input}
-            autoCorrect={false}
-          />
-          <FlatList
-            data={choices}
-            keyExtractor={(t) => t.id}
-            keyboardShouldPersistTaps="handled"
-            renderItem={({ item }) => <TrackRow track={item} onPress={() => setTo(item)} />}
-            ListEmptyComponent={
-              likes.isLoading ? (
-                <ActivityIndicator style={styles.loading} color={Colors.textSecondary} />
-              ) : (
-                <Text style={styles.hint}>Like quelques titres pour choisir une arrivée.</Text>
-              )
-            }
-          />
-        </>
-      ) : !p ? (
-        <ActivityIndicator style={styles.loading} color={Colors.textSecondary} />
-      ) : p.status === 'pending' ? (
-        <View style={styles.center}>
-          <ActivityIndicator color={Colors.textSecondary} />
-          <Text style={styles.hint}>
-            Le Pi analyse le son du départ et de l’arrivée (une minute environ). {p.pending} titres en attente.
-          </Text>
-        </View>
-      ) : (
-        <FlatList
-          data={p.tracks}
-          keyExtractor={(t, i) => `${t.id}-${i}`}
-          renderItem={({ item, index }) => (
-            <TrackRow track={item} active={item.id === current?.id} onPress={() => playList(p.tracks, index)} />
+          <Chip label="Changer l’arrivée" icon="arrow.uturn.left" onPress={() => setTo(null)} />
+          <View style={styles.flex} />
+          {p?.status === 'ready' && (
+            <ListPlayButton ids={p.tracks.map((t) => t.id)} onPlay={() => playList(p.tracks, 0)} />
           )}
+        </>
+      ) : null}
+    </HeroHeader>
+  );
+
+  if (!to) {
+    return (
+      <Screen top={false}>
+        <FlatList
+          data={choices}
+          keyExtractor={(t) => t.id}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          contentContainerStyle={{ paddingBottom: bottom }}
           ListHeaderComponent={
-            <Text style={styles.note}>
-              {p.tracks.length} titres qui glissent d’un son à l’autre, choisis parmi {p.pool} titres analysés.
-            </Text>
+            <>
+              {hero}
+              <SearchField
+                value={filter}
+                onChangeText={setFilter}
+                placeholder="Filtrer tes likes et tes écoutes"
+                style={styles.search}
+              />
+            </>
+          }
+          renderItem={({ item }) => <TrackRow track={item} onPress={() => setTo(item)} />}
+          ListEmptyComponent={
+            likes.isLoading ? (
+              <Loading />
+            ) : (
+              <EmptyState icon="heart" text="Like quelques titres pour choisir une arrivée." />
+            )
           }
         />
-      )}
-      <MiniPlayer />
-    </SafeAreaView>
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen top={false}>
+      <FlatList
+        data={p?.status === 'ready' ? p.tracks : []}
+        keyExtractor={(t, i) => `${t.id}-${i}`}
+        contentContainerStyle={{ paddingBottom: bottom }}
+        ListHeaderComponent={
+          <>
+            {hero}
+            {p?.status === 'ready' && (
+              <Text style={styles.note}>
+                {p.tracks.length} titres qui glissent d’un son à l’autre, choisis parmi {p.pool} titres analysés.
+              </Text>
+            )}
+          </>
+        }
+        renderItem={({ item, index }) => (
+          <View style={styles.stepRow}>
+            <Step n={index + 1} first={index === 0} last={p?.status === 'ready' && index === p.tracks.length - 1} />
+            <View style={styles.flex}>
+              <TrackRow
+                track={item}
+                active={item.id === current?.id}
+                onPress={() => p?.status === 'ready' && playList(p.tracks, index)}
+              />
+            </View>
+          </View>
+        )}
+        ListEmptyComponent={
+          !p ? (
+            path.isError ? (
+              <EmptyState icon="exclamationmark.triangle" title="Indisponible" text={String(path.error.message)} />
+            ) : (
+              <Loading />
+            )
+          ) : p.status === 'pending' ? (
+            <AnalysisWait
+              title="Le Pi trace le chemin"
+              text="Il analyse le son du départ et de l’arrivée (une minute environ). La page se met à jour toute seule."
+              counters={[
+                { value: p.analyzed, label: 'analysés' },
+                { value: p.pending, label: 'en attente' },
+              ]}
+            />
+          ) : undefined
+        }
+      />
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Colors.background },
-  top: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 8 },
-  texts: { flex: 1, minWidth: 0 },
-  heading: { color: Colors.text, fontSize: 24, fontWeight: '800' },
-  sub: { color: Colors.textSecondary, fontSize: 14 },
-  play: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: Colors.accent,
+  flex: { flex: 1, minWidth: 0 },
+  search: { marginHorizontal: Spacing.lg, marginTop: Spacing.sm, marginBottom: Spacing.sm },
+  note: {
+    color: Colors.textSecondary,
+    ...Type.caption,
+    paddingHorizontal: Spacing.lg,
+    paddingBottom: Spacing.sm,
+  },
+  stepRow: { flexDirection: 'row', alignItems: 'stretch', paddingLeft: Spacing.lg },
+  step: { width: DOT, alignItems: 'center', justifyContent: 'center' },
+  wire: { position: 'absolute', top: 0, bottom: 0, width: 2, backgroundColor: Colors.surfaceHigher },
+  wireFirst: { top: '50%' },
+  wireLast: { bottom: '50%' },
+  dot: {
+    width: DOT,
+    height: DOT,
+    borderRadius: DOT / 2,
+    backgroundColor: Colors.surfaceHigh,
+    borderWidth: 2,
+    borderColor: Colors.background,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  input: {
-    marginHorizontal: 16,
-    marginBottom: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: Radius.md,
-    backgroundColor: Colors.surfaceHigh,
-    color: Colors.text,
-    fontSize: 15,
-  },
-  loading: { marginTop: 40 },
-  center: { marginTop: 40, alignItems: 'center', gap: 12, paddingHorizontal: 32 },
-  hint: { color: Colors.textSecondary, textAlign: 'center', lineHeight: 20, paddingHorizontal: 16, marginTop: 24 },
-  note: { color: Colors.textSecondary, fontSize: 13, paddingHorizontal: 16, paddingBottom: 8 },
+  dotEnd: { backgroundColor: Colors.accent },
+  dotText: { color: Colors.text, fontSize: Type.micro.fontSize, fontWeight: '800', fontVariant: ['tabular-nums'] },
 });

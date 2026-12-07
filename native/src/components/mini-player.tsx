@@ -1,27 +1,27 @@
-// Barre de lecture en bas de l'ecran (ouvre le lecteur plein ecran).
+// Mini lecteur flottant, pose au-dessus de la barre d'onglets (rendu par BottomChrome, pas par les ecrans).
+// Fond : la pochette floutee sous un voile, pour que la carte prenne la couleur du titre en cours.
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { LikeButton } from '@/components/like-button';
-import { Colors, Radius } from '@/constants/theme';
+import { Chrome, Colors, Radius, Spacing, Type } from '@/constants/theme';
 import { artistLine, cover } from '@/lib/api';
 import { usePlayer } from '@/lib/player';
 
 export function MiniPlayer() {
-  const { current, status, toggle, next } = usePlayer();
-  const insets = useSafeAreaInsets();
+  const { current, status, toggle } = usePlayer();
   if (!current) return null;
+  const art = cover(current);
   const progress = status.duration > 0 ? Math.min(1, status.currentTime / status.duration) : 0;
 
   return (
-    <Pressable
-      onPress={() => router.push('/player')}
-      style={[styles.wrap, { marginBottom: Math.max(insets.bottom, 8) }]}>
+    <Pressable onPress={() => router.push('/player')} style={styles.wrap} accessibilityLabel="Ouvrir le lecteur">
+      <Image source={art} style={StyleSheet.absoluteFill} contentFit="cover" blurRadius={30} />
+      <View style={[StyleSheet.absoluteFill, styles.veil]} />
       <View style={styles.row}>
-        <Image source={cover(current)} style={styles.cover} contentFit="cover" />
+        <Image source={art} style={styles.cover} contentFit="cover" transition={150} />
         <View style={styles.texts}>
           <Text numberOfLines={1} style={styles.title}>
             {current.title}
@@ -31,17 +31,19 @@ export function MiniPlayer() {
           </Text>
         </View>
         <View style={styles.button}>
-          <LikeButton track={current} size={20} />
+          <LikeButton track={current} size={22} />
         </View>
-        <Pressable onPress={toggle} hitSlop={10} style={styles.button}>
+        <Pressable
+          onPress={toggle}
+          hitSlop={10}
+          style={styles.button}
+          accessibilityLabel={status.playing ? 'Pause' : 'Lecture'}
+        >
           {status.isBuffering && !status.playing ? (
             <ActivityIndicator color={Colors.text} />
           ) : (
             <SymbolView name={status.playing ? 'pause.fill' : 'play.fill'} tintColor={Colors.text} size={24} />
           )}
-        </Pressable>
-        <Pressable onPress={next} hitSlop={10} style={styles.button}>
-          <SymbolView name="forward.fill" tintColor={Colors.text} size={22} />
         </Pressable>
       </View>
       <View style={styles.track}>
@@ -53,17 +55,28 @@ export function MiniPlayer() {
 
 const styles = StyleSheet.create({
   wrap: {
-    marginHorizontal: 8,
-    backgroundColor: Colors.surfaceHigh,
+    height: Chrome.miniPlayer - Spacing.sm,
+    marginHorizontal: Spacing.sm,
+    marginBottom: Spacing.sm,
     borderRadius: Radius.md,
     overflow: 'hidden',
+    backgroundColor: Colors.surfaceHigh,
+    justifyContent: 'center',
   },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 8 },
-  cover: { width: 40, height: 40, borderRadius: Radius.sm, backgroundColor: Colors.surface },
+  veil: { backgroundColor: 'rgba(20, 20, 24, 0.62)' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm + 2, paddingHorizontal: Spacing.sm },
+  cover: { width: 40, height: 40, borderRadius: Radius.xs, backgroundColor: Colors.surface },
   texts: { flex: 1, minWidth: 0 },
-  title: { color: Colors.text, fontSize: 14, fontWeight: '600' },
+  title: { color: Colors.text, ...Type.caption, fontWeight: '700' },
   subtitle: { color: Colors.textSecondary, fontSize: 12, marginTop: 1 },
-  button: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-  track: { height: 2, backgroundColor: Colors.border },
+  button: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
+  track: {
+    position: 'absolute',
+    left: Spacing.sm,
+    right: Spacing.sm,
+    bottom: 0,
+    height: 2,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+  },
   fill: { height: 2, backgroundColor: Colors.text },
 });

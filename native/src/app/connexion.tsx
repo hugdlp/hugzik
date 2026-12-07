@@ -1,10 +1,12 @@
 // Lien d'invitation hugzik://connexion?token=... : connecte le pote puis revient a l'accueil.
 import { router, useLocalSearchParams } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
-import { Colors } from '@/constants/theme';
+import { PillButton } from '@/components/explore-ui';
+import { Screen } from '@/components/ui';
+import { Colors, Gradients, Radius, Spacing, Type } from '@/constants/theme';
 import { useLibrary } from '@/lib/library';
 
 export default function ConnexionScreen() {
@@ -21,27 +23,59 @@ export default function ConnexionScreen() {
   }, [token, signIn]);
 
   return (
-    <SafeAreaView style={styles.screen}>
-      {error ? (
-        <>
-          <Text style={styles.error}>{error}</Text>
-          <Pressable onPress={() => router.replace('/')}>
-            <Text style={styles.link}>Retour</Text>
-          </Pressable>
-        </>
-      ) : (
-        <>
-          <ActivityIndicator color={Colors.textSecondary} />
-          <Text style={styles.hint}>Connexion…</Text>
-        </>
-      )}
-    </SafeAreaView>
+    <Screen style={styles.screen}>
+      <View style={[StyleSheet.absoluteFill, styles.glow]} pointerEvents="none" />
+      <Text style={styles.brand}>
+        hugzik<Text style={styles.dot}>.</Text>
+      </Text>
+      <Text style={styles.tagline}>Ta musique, tes potes, tes terriers.</Text>
+      <View style={styles.card}>
+        {error ? (
+          <>
+            <View style={styles.badge}>
+              <SymbolView name="exclamationmark.triangle.fill" tintColor={Colors.danger} size={26} />
+            </View>
+            <Text style={styles.title}>Connexion impossible</Text>
+            <Text style={styles.error}>{error}</Text>
+            <PillButton label="Retour à l’accueil" icon="house.fill" onPress={() => router.replace('/')} />
+          </>
+        ) : (
+          <>
+            <ActivityIndicator size="large" color={Colors.accent} />
+            <Text style={styles.title}>Connexion…</Text>
+            <Text style={styles.hint}>On vérifie ton invitation.</Text>
+          </>
+        )}
+      </View>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Colors.background, alignItems: 'center', justifyContent: 'center', gap: 16 },
-  hint: { color: Colors.textSecondary },
-  error: { color: Colors.danger, textAlign: 'center', paddingHorizontal: 24 },
-  link: { color: Colors.accent, fontWeight: '700' },
+  screen: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.xl },
+  glow: { experimental_backgroundImage: Gradients.homeGlow },
+  brand: { color: Colors.text, fontSize: Type.display.fontSize * 1.5, fontWeight: '900', letterSpacing: -2 },
+  dot: { color: Colors.accent },
+  tagline: { color: Colors.textSecondary, ...Type.body, marginTop: Spacing.xs },
+  card: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    gap: Spacing.md,
+    marginTop: Spacing.xxl,
+    paddingVertical: Spacing.xl,
+    paddingHorizontal: Spacing.lg,
+    borderRadius: Radius.lg,
+    backgroundColor: Colors.surface,
+  },
+  badge: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: Colors.surfaceHigh,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: { color: Colors.text, ...Type.headline },
+  hint: { color: Colors.textSecondary, ...Type.caption },
+  error: { color: Colors.danger, ...Type.caption, textAlign: 'center', lineHeight: 19, marginBottom: Spacing.sm },
 });
