@@ -13,8 +13,7 @@
       "distribution": "internal",
       "channel": "preview",
       "env": {
-        "EXPO_PUBLIC_HUGZIK_URL": "https://hugzik.skaterider.ovh",
-        "EXPO_PUBLIC_HUGZIK_TOKEN": ""
+        "EXPO_PUBLIC_HUGZIK_URL": "https://hugzik.skaterider.ovh"
       },
       "android": {
         "buildType": "apk"
