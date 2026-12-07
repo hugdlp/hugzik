@@ -9,7 +9,7 @@ import {
 } from 'expo-audio';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
-import { artistLine, cover, prepare, radioFor, streamUrl, type Track } from './api';
+import { artistLine, cover, prepare, radioFor, streamSource, type Track } from './api';
 
 type PlayerContextValue = {
   queue: Track[];
@@ -67,7 +67,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     try {
       const known = new Set(queueRef.current.map((t) => t.id));
       const extra = (await radioFor(seed.id)).filter((t) => !known.has(t.id)).slice(0, 20);
-      for (const t of extra) playlist.add(streamUrl(t.id));
+      for (const t of extra) playlist.add(streamSource(t.id));
       setQueueBoth([...queueRef.current, ...extra]);
     } catch {
       // pas de radio : la lecture s'arretera en fin de file, sans casser le reste
@@ -94,7 +94,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (!q.length) return;
       playlist.pause();
       playlist.clear();
-      for (const t of q) playlist.add(streamUrl(t.id));
+      for (const t of q) playlist.add(streamSource(t.id));
       setQueueBoth(q);
       playlist.skipTo(0);
       playlist.play();

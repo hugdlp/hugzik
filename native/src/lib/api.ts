@@ -50,6 +50,14 @@ export function streamUrl(id: string): string {
   return `${BASE_URL}/api/stream/${id}/audio${TOKEN ? `?t=${encodeURIComponent(TOKEN)}` : ''}`;
 }
 
+/**
+ * Source pour la playlist native d'expo-audio. Toujours un objet : `AudioPlaylist.add()` refuse une simple
+ * chaine sur iOS (« cannot be cast to type AudioSource »), meme si le type TypeScript l'accepte.
+ */
+export function streamSource(id: string): { uri: string; headers?: Record<string, string> } {
+  return { uri: streamUrl(id), headers: TOKEN ? { Authorization: `Bearer ${TOKEN}` } : undefined };
+}
+
 export function artistLine(t: Track): string {
   return t.artist || 'Artiste inconnu';
 }
