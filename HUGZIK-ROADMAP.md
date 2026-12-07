@@ -91,7 +91,7 @@ Fork de musike, serveur sur le Pi, HTTPS par le VPS, jeton, app Expo (recherche,
 - **Filtres de digger** : année, décennie, pays, label, popularité (« moins de 10 000 auditeurs »).
 - **Terriers de lapin expliqués** : « même batteur que… », « même label », « même scène / ville », « produit par… » (relations MusicBrainz + Wikidata). Chaque reco dit **pourquoi**.
 
-### Brique 4 : daylist et mixes (3-4 j)
+### Brique 4 : daylist et mixes (3-4 j) — faite le 07/12/2026 (nom par gabarit, sans LLM)
 - **Mixes** : grappes de ton écoute (tags + similarité d'artistes), 4 à 6 mixes « façon Daily Mix ».
 - **Daylist** : ton historique découpé par moment (jour × heure) ; pour le créneau en cours, les tags dominants → une playlist renouvelée toutes les ~4 h, avec un nom généré (« lundi soir shoegaze brumeux »).
 - Le nom vient d'un LLM *(option ; sinon un gabarit)*.

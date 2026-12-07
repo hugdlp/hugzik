@@ -51,6 +51,12 @@ Migrations SQL `brain/migrations/NNN_*.sql`, appliquees au demarrage.
   trouve par musike), notes en demi-etoiles `PUT /brain/albums/<mbid>/rating`, `/brain/charts?who=&decade=&genre=`.
   Cache `web_cache` (genres 30 j, pages 7 j). MusicBrainz : 1 requete / s et souvent sature (503 « global ») ->
   premiere ouverture lente (jusqu'a ~1 min), ensuite instantane.
+- Mixes et daylist (brique 4) : `/brain/mixes` et `/brain/daylist?tz=` (`status` building -> ready, construits en tache
+  de fond, cache par jour / par moment). Genres des artistes : recherche MusicBrainz groupee (8 artistes par requete,
+  table `artist_tags`, tags filtres sur la liste des genres, homonyme = celui qui a le plus de votes). Mixes : k-moyennes
+  sur les genres de tes artistes (12 derniers mois + likes), 2 titres connus pour 1 nouveau (artistes voisins labs LB +
+  top titres LB, jeton LB requis). Daylist : jour x moment (matin 5-11 h, apres-midi, soir 17-22 h, nuit), genres qui
+  distinguent le creneau -> nom « shoegaze dream pop lundi soir » (gabarit, pas de LLM).
 - musike (fork) : la page artiste renvoie aussi `related` (« Fans might also like » de YouTube Music).
 - Docs de l'API : `/brain/docs`.
 

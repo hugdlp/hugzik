@@ -1,14 +1,16 @@
 // Accueil « Pour toi » : radio a curseur de decouverte, mixes et recos ListenBrainz, tes artistes.
 import { useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { ArtistBubble, TrackCard } from '@/components/cards';
+import { MixCard, openMix } from '@/components/mix-card';
 import { DiscoverySlider, useRadio } from '@/components/discovery';
 import { Shelf } from '@/components/shelf';
 import { Colors, Radius } from '@/constants/theme';
-import { artistPrompt, forYou } from '@/lib/brain';
+import { artistPrompt, daylist, forYou, mixes } from '@/lib/brain';
 import { openArtistByName } from '@/lib/navigation';
 import { usePlayer } from '@/lib/player';
 
@@ -25,6 +27,20 @@ export function ForYou() {
   const [opening, setOpening] = useState<string | null>(null);
   const { playList, current } = usePlayer();
   const radio = useRadio();
+  // construits en tache de fond par le cerveau la premiere fois du jour : on redemande tant que ca chauffe
+  const mixQ = useQuery({
+    queryKey: ['brain', 'mixes'],
+    queryFn: mixes,
+    staleTime: 30 * 60_000,
+    refetchInterval: (query) => (query.state.data?.status === 'building' ? 5000 : false),
+  });
+  const dayQ = useQuery({
+    queryKey: ['brain', 'daylist'],
+    queryFn: daylist,
+    staleTime: 15 * 60_000,
+    refetchInterval: (query) => (query.state.data?.status === 'building' ? 5000 : false),
+  });
+  const day = dayQ.data?.daylist;
   const lbUser = q.data?.listenbrainz;
 
   const refresh = async () => {
@@ -33,6 +49,7 @@ export function ForYou() {
       await q.refetch();
       // reconstruit cote serveur (nouveaux mixes ListenBrainz)
       await forYou(true).then(() => q.refetch());
+      await Promise.all([mixQ.refetch(), dayQ.refetch()]);
     } finally {
       setRefreshing(false);
     }
@@ -49,7 +66,35 @@ export function ForYou() {
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={Colors.textSecondary} />}>
-      <View style={styles.card}>
+      {day && (
+        <Pressable style={styles.daylist} onPress={() => openMix(day)}>
+          <View style={styles.daylistTexts}>
+            <Text style={styles.daylistKicker}>
+              Ta daylist · jusqu’à {day.endsAt ? new Date(day.endsAt).getHours() : ''} h
+            </Text>
+            <Text style={styles.daylistTitle}>{day.title}</Text>
+            <Text style={styles.hint}>{day.tracks.length} titres</Text>
+          </View>
+          <Pressable style={styles.daylistPlay} onPress={() => playList(day.tracks, 0)} accessibilityLabel="Lire la daylist">
+            <SymbolView name="play.fill" tintColor={Colors.onAccent} size={22} />
+          </Pressable>
+        </Pressable>
+      )}
+      {(mixQ.data?.status === 'building' || dayQ.data?.status === 'building') && (
+        <View style={[styles.row, styles.pad, styles.building]}>
+          <ActivityIndicator color={Colors.textSecondary} />
+          <Text style={styles.hint}>On prépare tes mixes du jour…</Text>
+        </View>
+      )}
+      {!!mixQ.data?.mixes?.length && (
+        <Shelf title="Tes mixes" subtitle="Renouvelés chaque jour : tes titres et un peu de neuf">
+          {mixQ.data.mixes.map((m) => (
+            <MixCard key={m.id} mix={m} />
+          ))}
+        </Shelf>
+      )}
+
+      <View style={[styles.card, styles.spaced]}>
         <Text style={styles.cardTitle}>Radio découverte</Text>
         <DiscoverySlider />
         {lbUser ? (
@@ -123,6 +168,31 @@ export function ForYou() {
 
 const styles = StyleSheet.create({
   content: { paddingBottom: 24 },
+  daylist: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginHorizontal: 16,
+    marginBottom: 4,
+    padding: 18,
+    borderRadius: Radius.lg,
+    backgroundColor: Colors.accent + '26',
+    borderWidth: 1,
+    borderColor: Colors.accent + '66',
+  },
+  daylistTexts: { flex: 1, minWidth: 0, gap: 4 },
+  daylistKicker: { color: Colors.accent, fontWeight: '800', fontSize: 12, textTransform: 'uppercase' },
+  daylistTitle: { color: Colors.text, fontSize: 22, fontWeight: '900' },
+  daylistPlay: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: Colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  building: { marginTop: 16 },
+  spaced: { marginTop: 24 },
   card: { marginHorizontal: 16, padding: 16, borderRadius: Radius.lg, backgroundColor: Colors.surface, gap: 12 },
   cardTitle: { color: Colors.text, fontSize: 20, fontWeight: '800' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10 },

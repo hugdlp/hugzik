@@ -21,7 +21,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPEx
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from . import discover, explore
+from . import discover, explore, mixes
 from . import listenbrainz as lb
 from .db import migrate, pool
 
@@ -415,6 +415,19 @@ async def charts(
     user: dict = Depends(current_user),
 ) -> dict:
     return {"albums": await explore.charts(user["id"], who, year, decade, genre)}
+
+
+# ---------- brique 4 : mixes et daylist ----------
+
+@api.get("/mixes")
+async def get_mixes(user: dict = Depends(current_user)) -> dict:
+    """{status: ready | building | error, mixes?: [...]} : la premiere construction du jour se fait en tache de fond."""
+    return await mixes.mixes(user)
+
+
+@api.get("/daylist")
+async def get_daylist(tz: str = "Europe/Paris", user: dict = Depends(current_user)) -> dict:
+    return await mixes.daylist(user, tz[:64])
 
 
 @api.get("/import", response_class=HTMLResponse)

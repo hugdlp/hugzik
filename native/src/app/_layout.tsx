@@ -32,6 +32,7 @@ export default function RootLayout() {
             <Stack.Screen name="genre/[mbid]" />
             <Stack.Screen name="record/[mbid]" />
             <Stack.Screen name="charts" />
+            <Stack.Screen name="mix/[id]" />
           </Stack>
           <StatusBar style="light" />
         </ThemeProvider>

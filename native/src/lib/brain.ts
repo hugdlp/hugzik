@@ -172,3 +172,19 @@ export async function charts(params: { who: 'friends' | 'me'; decade?: number; g
   if (params.genre) q.set('genre', params.genre);
   return (await call<{ albums: ChartEntry[] }>(`/charts?${q}`)).albums;
 }
+
+// ---------- mixes et daylist (brique 4) ----------
+
+export type Mix = { id: string; title: string; subtitle: string; tags: string[]; tracks: Track[]; endsAt?: string };
+type Building = { status: 'ready' | 'building' | 'error'; reason?: string };
+
+export const mixes = () => call<Building & { mixes?: Mix[] }>('/mixes');
+export function daylist() {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Paris';
+  return call<Building & { daylist?: Mix | null }>(`/daylist?tz=${encodeURIComponent(tz)}`);
+}
+/** Un mix (ou la daylist) par son id, pour sa page. */
+export async function mixById(id: string): Promise<Mix | null> {
+  if (id === 'daylist') return (await daylist()).daylist ?? null;
+  return (await mixes()).mixes?.find((m) => m.id === id) ?? null;
+}
