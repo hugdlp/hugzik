@@ -1,0 +1,43 @@
+# hugzik
+
+Fork de [musike](https://github.com/Ernani1234/musike) (MIT) : on garde son serveur (recherche YouTube Music,
+artistes, albums, radio, paroles, flux, mise a jour de yt-dlp) et on ajoute :
+
+- `native/` : app native Expo SDK 58 (iOS d'abord) qui consomme l'API du serveur ;
+- `infra/` : le serveur sur un Raspberry Pi 5 a la maison, expose en HTTPS par le VPS ;
+- plus tard : reco facon Rate Your Music, mix et daylist facon Spotify, watchdog yt-dlp.
+
+Recuperer les correctifs de musike : `git fetch upstream && git merge upstream/main`.
+Les changements du fork dans `server/` restent petits et marques `hugzik` pour que ces merges passent.
+
+## Architecture
+
+```
+iPhone (native/)  ──HTTPS──>  hugzik.skaterider.ovh
+                               VPS : Traefik -> hugzik-gateway (sshd isole)      <- ne parle jamais a YouTube
+                                        ^ tunnel SSH sortant (rien d'ouvert sur la box)
+                               Pi 5 : hugzik-musike (server/ de ce depot)        <- seule brique qui parle a YouTube
+```
+
+- Depuis l'IP du VPS, YouTube refuse 9 lectures sur 10 (« not a bot », test du 05/12/2026) : le serveur
+  tourne sur le Pi, avec l'IP de la box.
+- `MUSIKE_DIRECT_AUDIO=first` : client VISIONOS en direct, ~150 ms, fichier entier et saut OK (10/10 le 07/12/2026).
+- Changements du fork dans `server/` : jeton `MUSIKE_TOKEN` sur `/api/*` (en-tete Bearer ou `?t=`).
+
+## Deployer
+
+1. Pi : `cd infra/pi`, `ssh-keygen -t ed25519 -f ./tunnel_key -N ""`, `.env` (`HUGZIK_TOKEN`, `VPS_HOST`,
+   `VPS_PORT`), `docker compose up -d --build`.
+2. DNS : A `hugzik.skaterider.ovh` -> IP du VPS.
+3. VPS : `infra/vps/` dans `/home/sites/hugzik/`, `.env` avec la cle publique du tunnel, `docker compose up -d`.
+4. `curl https://hugzik.skaterider.ovh/api/health`
+
+## App native
+
+```powershell
+cd native; npm install; copy .env.example .env   # URL + jeton
+npx eas-cli@latest build --platform ios --profile development   # une fois
+npx expo start --dev-client
+```
+
+> Usage perso et entre potes : la recuperation des flux YouTube va a l'encontre de leurs conditions d'utilisation.

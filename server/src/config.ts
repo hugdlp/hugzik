@@ -37,6 +37,8 @@ export const config = {
   /** YouTube Music language when a request doesn't say (the app always does). */
   lang: process.env.MUSIKE_LANG ?? "en",
   location: process.env.MUSIKE_LOCATION ?? "BR",
+  /** hugzik : jeton exige sur /api/* quand le serveur est expose (app native). Vide = pas de jeton. */
+  token: process.env.MUSIKE_TOKEN ?? "",
   /** HTTP for youtubei.js; the platform's own fetch here (the Android app passes its native one). */
   fetch: undefined as typeof fetch | undefined,
 };

@@ -1,0 +1,66 @@
+// Client de l'API du serveur musike (server/ de ce depot), qui tourne sur le Raspberry Pi.
+// Meme format de titre que server/src/types.ts.
+export type Track = {
+  id: string;
+  title: string;
+  artist: string;
+  album?: string;
+  artistId?: string;
+  duration: number;
+  thumb: string;
+  art: string;
+  kind: 'song' | 'video';
+};
+
+const BASE_URL = (process.env.EXPO_PUBLIC_HUGZIK_URL ?? 'http://localhost:4180').replace(/\/$/, '');
+const TOKEN = process.env.EXPO_PUBLIC_HUGZIK_TOKEN ?? '';
+// langue des textes renvoyes par le serveur (musike : en ou pt-BR)
+const LANG = 'en';
+
+function headers(): Record<string, string> {
+  const h: Record<string, string> = { 'accept-language': LANG };
+  if (TOKEN) h.Authorization = `Bearer ${TOKEN}`;
+  return h;
+}
+
+async function request<T>(path: string, init?: { method?: string; signal?: AbortSignal }): Promise<T> {
+  const res = await fetch(`${BASE_URL}/api${path}`, { method: init?.method, headers: headers(), signal: init?.signal });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body?.error ?? `HTTP ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function searchTracks(q: string, signal?: AbortSignal): Promise<Track[]> {
+  return (await request<{ tracks: Track[] }>(`/search?q=${encodeURIComponent(q)}`, { signal })).tracks;
+}
+
+export async function radioFor(id: string): Promise<Track[]> {
+  return (await request<{ tracks: Track[] }>(`/radio/${id}`)).tracks;
+}
+
+/** Fait resoudre le flux a l'avance par le serveur : le titre suivant demarre tout de suite. */
+export function prepare(id: string): void {
+  void request(`/prepare/${id}`, { method: 'POST' }).catch(() => {});
+}
+
+// Le jeton passe aussi dans l'URL : le lecteur natif ne renvoie pas toujours les en-tetes sur chaque requete Range.
+export function streamUrl(id: string): string {
+  return `${BASE_URL}/api/stream/${id}/audio${TOKEN ? `?t=${encodeURIComponent(TOKEN)}` : ''}`;
+}
+
+export function artistLine(t: Track): string {
+  return t.artist || 'Artiste inconnu';
+}
+
+export function cover(t: Track): string | null {
+  return t.art || t.thumb || null;
+}
+
+export function formatTime(sec: number | null | undefined): string {
+  if (!sec || !Number.isFinite(sec) || sec < 0) return '0:00';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}

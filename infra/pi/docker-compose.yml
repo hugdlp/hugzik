@@ -1,0 +1,39 @@
+# Raspberry Pi (maison) : serveur musike de ce fork + tunnel SSH sortant vers la passerelle du VPS.
+# Rien a ouvrir sur la box : c'est le Pi qui appelle le VPS.
+#   cp .env.example .env && docker compose up -d --build
+services:
+  musike:
+    build: ../..
+    container_name: hugzik-musike
+    restart: unless-stopped
+    environment:
+      MUSIKE_TOKEN: ${HUGZIK_TOKEN:?HUGZIK_TOKEN manquant dans .env}
+      # client VISIONOS en direct d'abord (~150 ms, fichier entier, saut OK : 10/10 au test du 07/12/2026),
+      # yt-dlp seulement en secours
+      MUSIKE_DIRECT_AUDIO: first
+      MUSIKE_LOCATION: FR
+      MUSIKE_CACHE_MAX_MB: "4000"
+    volumes:
+      - data:/data
+      - cache:/cache
+    # aussi sur le reseau local pour les tests (http://<ip-du-pi>:4180)
+    ports:
+      - "4180:4180"
+
+  tunnel:
+    build: ./tunnel
+    container_name: hugzik-tunnel
+    restart: unless-stopped
+    depends_on: [musike]
+    environment:
+      VPS_HOST: ${VPS_HOST:?VPS_HOST manquant}
+      VPS_PORT: ${VPS_PORT:-2222}
+      REMOTE_PORT: 4180
+      TARGET: musike:4180
+    volumes:
+      # cle privee dediee au tunnel (ssh-keygen -t ed25519 -f ./tunnel_key -N "")
+      - ./tunnel_key:/keys/id_ed25519:ro
+
+volumes:
+  data:
+  cache:

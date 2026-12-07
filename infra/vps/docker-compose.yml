@@ -1,0 +1,34 @@
+# VPS : passerelle du tunnel. Ne parle jamais a YouTube ; elle recoit le tunnel SSH du Pi
+# et Traefik (deja en place pour Skate Rider) sert hugzik.skaterider.ovh dessus en HTTPS.
+# Isolee : conteneur a part, utilisateur sans shell utile, memoire et CPU limites.
+#   Sur le VPS : /home/sites/hugzik/ ; cp .env.example .env ; docker compose up -d
+services:
+  gateway:
+    image: lscr.io/linuxserver/openssh-server:latest
+    container_name: hugzik-gateway
+    restart: unless-stopped
+    environment:
+      PUID: 1000
+      PGID: 1000
+      USER_NAME: tunnel
+      PUBLIC_KEY: ${TUNNEL_PUBLIC_KEY:?cle publique du tunnel manquante}
+      PASSWORD_ACCESS: "false"
+      # active AllowTcpForwarding + GatewayPorts dans le sshd du conteneur
+      DOCKER_MODS: linuxserver/mods:openssh-server-ssh-tunnel
+    ports:
+      - "2222:2222"
+    networks: [skaterider]
+    mem_limit: 128m
+    cpus: 0.5
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=skate-rider-ts-backend_default
+      - traefik.http.routers.hugzik.rule=Host(`hugzik.skaterider.ovh`)
+      - traefik.http.routers.hugzik.entrypoints=websecure
+      - traefik.http.routers.hugzik.tls.certresolver=le
+      - traefik.http.services.hugzik.loadbalancer.server.port=4180
+
+networks:
+  skaterider:
+    external: true
+    name: skate-rider-ts-backend_default

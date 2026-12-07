@@ -15,3 +15,6 @@ docs
 .agents
 *.log
 .env
+# hugzik : app native et infra hors de l image serveur
+native
+infra

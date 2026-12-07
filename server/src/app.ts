@@ -49,6 +49,17 @@ export async function startServer(opts: StartOptions = {}): Promise<RunningServe
   const found = await refreshTools();
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" } });
 
+  // hugzik : jeton partage quand le serveur est expose sur Internet (MUSIKE_TOKEN). Vide = ouvert, comme musike.
+  // En-tete Authorization: Bearer <jeton>, ou ?t=<jeton> pour les lecteurs qui ne posent pas d'en-tete.
+  if (config.token) {
+    app.addHook("onRequest", async (req, reply) => {
+      if (!req.url.startsWith("/api/") || req.url === "/api/health") return;
+      const header = req.headers.authorization?.replace(/^Bearer\s+/i, "");
+      const q = (req.query as Record<string, string | undefined> | undefined)?.t;
+      if (header !== config.token && q !== config.token) return reply.code(401).send({ error: "unauthorized" });
+    });
+  }
+
   app.setErrorHandler((err, req, reply) => {
     const e = err as Error & { statusCode?: number };
     const status = e instanceof HttpError ? e.status : e.statusCode ?? 500;
