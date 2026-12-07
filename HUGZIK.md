@@ -37,6 +37,13 @@ Migrations SQL `brain/migrations/NNN_*.sql`, appliquees au demarrage.
 - ListenBrainz : chaque pote colle son jeton dans Reglages ; ecoute envoyee si moitie du titre ou 4 min.
   Correspondance YouTube -> MusicBrainz en tache de fond (lookup LB, il faut au moins un pote relie).
 - Import Spotify : page `https://hugzik.skaterider.ovh/brain/import` (zip « historique de streaming etendu »), sans doublons.
+- Decouverte (brique 2) : `/brain/for-you` (Daily / Weekly Jams, Weekly Exploration, recos collaboratives ListenBrainz,
+  tes artistes ; cache 6 h, `?refresh=true`), `/brain/radio?prompt=&mode=easy|medium|hard` (LB Radio : `artist:(X)`,
+  `tag:(x)`, `stats:<pseudo>`, `recs:<pseudo>`), `/brain/similar-artists?name=` (labs ListenBrainz).
+  Les morceaux MusicBrainz deviennent des titres YouTube par la recherche de musike sur le Pi, via le tunnel
+  (`hugzik-gateway:4180`, `BRAIN_MUSIKE_TOKEN`) : table `resolutions` (titre + artiste, reprises ecartees).
+- Relier ListenBrainz envoie l'historique (import Spotify compris) en `import` : c'est ce qui lance les recos LB.
+- musike (fork) : la page artiste renvoie aussi `related` (« Fans might also like » de YouTube Music).
 - Docs de l'API : `/brain/docs`.
 
 ## Deployer

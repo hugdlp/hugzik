@@ -6,10 +6,13 @@ import { SymbolView } from 'expo-symbols';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ArtistBubble } from '@/components/cards';
+import { ForYou } from '@/components/for-you';
 import { MiniPlayer } from '@/components/mini-player';
+import { Shelf } from '@/components/shelf';
 import { TrackRow } from '@/components/track-row';
 import { Colors, Radius } from '@/constants/theme';
-import { searchTracks } from '@/lib/api';
+import { searchArtists, searchTracks } from '@/lib/api';
 import { useLibrary } from '@/lib/library';
 import { usePlayer } from '@/lib/player';
 
@@ -31,6 +34,11 @@ export default function SearchScreen() {
   const search = useQuery({
     queryKey: ['search', q],
     queryFn: ({ signal }) => searchTracks(q, signal),
+    enabled: q.length >= 2,
+  });
+  const artists = useQuery({
+    queryKey: ['search-artists', q],
+    queryFn: () => searchArtists(q),
     enabled: q.length >= 2,
   });
 
@@ -68,13 +76,34 @@ export default function SearchScreen() {
         ) : search.isError ? (
           <Text style={[styles.center, styles.error]}>Recherche impossible : {String(search.error.message)}</Text>
         ) : q.length < 2 ? (
-          <Text style={[styles.center, styles.hint]}>Cherche un titre pour lancer la musique.</Text>
+          user ? (
+            <ForYou />
+          ) : (
+            <Text style={[styles.center, styles.hint]}>Cherche un titre pour lancer la musique.</Text>
+          )
         ) : (
           <FlatList
             data={search.data ?? []}
             keyExtractor={(t) => t.id}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
+            ListHeaderComponent={
+              artists.data?.length ? (
+                <View style={styles.artists}>
+                  <Shelf title="Artistes">
+                    {artists.data.slice(0, 8).map((a) => (
+                      <ArtistBubble
+                        key={a.id}
+                        name={a.name}
+                        image={a.thumb || a.art}
+                        onPress={() => router.push({ pathname: '/artist/[id]', params: { id: a.id } })}
+                      />
+                    ))}
+                  </Shelf>
+                  <Text style={styles.sectionTitle}>Titres</Text>
+                </View>
+              ) : undefined
+            }
             renderItem={({ item, index }) => (
               <TrackRow
                 track={item}
@@ -107,6 +136,8 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   list: { flex: 1 },
+  artists: { marginTop: -24 },
+  sectionTitle: { color: Colors.text, fontSize: 20, fontWeight: '800', paddingHorizontal: 16, marginTop: 20, marginBottom: 4 },
   center: { marginTop: 40, alignSelf: 'center', textAlign: 'center', paddingHorizontal: 24 },
   hint: { color: Colors.textSecondary },
   error: { color: Colors.danger },

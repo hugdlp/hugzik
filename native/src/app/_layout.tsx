@@ -26,6 +26,8 @@ export default function RootLayout() {
             <Stack.Screen name="recent" />
             <Stack.Screen name="settings" />
             <Stack.Screen name="connexion" />
+            <Stack.Screen name="artist/[id]" />
+            <Stack.Screen name="album/[id]" />
           </Stack>
           <StatusBar style="light" />
         </ThemeProvider>

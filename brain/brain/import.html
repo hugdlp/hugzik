@@ -41,7 +41,7 @@
       const res = await fetch('/brain/import/spotify', { method: 'POST', headers: { authorization: 'Bearer ' + token.value }, body: form });
       const body = await res.json();
       out.textContent = res.ok
-        ? `${body.music} écoutes de musique lues, ${body.added} ajoutées (${body.total} au total).`
+        ? `${body.music} écoutes de musique lues, ${body.added} ajoutées (${body.total} au total).` + (body.listenbrainz ? " Envoi vers ListenBrainz en cours, en arrière-plan." : "")
         : 'Erreur : ' + (body.detail || res.status);
     } catch (e) { out.textContent = 'Erreur : ' + e; }
     ev.target.disabled = false;

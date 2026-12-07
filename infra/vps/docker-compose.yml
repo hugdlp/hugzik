@@ -37,6 +37,8 @@ services:
     environment:
       BRAIN_DATABASE_URL: postgresql://hugzik:${BRAIN_DB_PASSWORD:?mot de passe de la base manquant}@${BRAIN_DB_HOST:-postgres}:5432/hugzik
       BRAIN_ADMIN_TOKEN: ${BRAIN_ADMIN_TOKEN:?jeton admin manquant}
+      # recherche des titres sur musike (Pi) par le tunnel : le VPS ne parle pas a YouTube
+      BRAIN_MUSIKE_TOKEN: ${BRAIN_MUSIKE_TOKEN:?jeton musike manquant}
     networks: [skaterider]
     mem_limit: 256m
     cpus: 0.5

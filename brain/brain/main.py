@@ -20,6 +20,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPEx
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
+from . import discover
 from . import listenbrainz as lb
 from .db import migrate, pool
 
@@ -142,12 +143,17 @@ async def me(user: dict = Depends(current_user)) -> dict:
 
 
 @api.put("/me/listenbrainz")
-async def set_listenbrainz(body: LbTokenIn, user: dict = Depends(current_user)) -> dict:
+async def set_listenbrainz(body: LbTokenIn, tasks: BackgroundTasks, user: dict = Depends(current_user)) -> dict:
     lb_user = await lb.validate(body.token.strip())
     if not lb_user:
         raise HTTPException(400, "jeton ListenBrainz refuse")
     async with pool.connection() as conn:
         await conn.execute("UPDATE users SET lb_token = %s, lb_user = %s WHERE id = %s", (body.token.strip(), lb_user, user["id"]))
+        await conn.execute("DELETE FROM for_you_cache WHERE user_id = %s", (user["id"],))
+    # l'historique (Spotify, ecoutes d'avant) part sur ListenBrainz : c'est ce qui lance ses recos
+    tasks.add_task(lb.push_history, user["id"], body.token.strip())
+    # prepare « Pour toi » tout de suite (la premiere construction cherche une centaine de titres sur le Pi)
+    tasks.add_task(discover.for_you, {**user, "lb_token": body.token.strip(), "lb_user": lb_user}, True)
     return {"listenbrainz": lb_user}
 
 
@@ -288,7 +294,7 @@ def _spotify_entries(name: str, data: bytes) -> list[dict]:
 
 
 @api.post("/import/spotify")
-async def import_spotify(files: list[UploadFile], user: dict = Depends(current_user)) -> dict:
+async def import_spotify(files: list[UploadFile], tasks: BackgroundTasks, user: dict = Depends(current_user)) -> dict:
     entries: list[dict] = []
     for f in files:
         try:
@@ -317,7 +323,29 @@ async def import_spotify(files: list[UploadFile], user: dict = Depends(current_u
                 rows,
             )
         after = (await (await conn.execute("SELECT count(*) AS n FROM listens WHERE user_id = %s AND source = 'spotify'", (user["id"],))).fetchone())["n"]
-    return {"read": len(entries), "music": len(rows), "added": after - before, "total": after}
+    if user["lb_token"]:
+        tasks.add_task(lb.push_history, user["id"], user["lb_token"])
+    return {"read": len(entries), "music": len(rows), "added": after - before, "total": after,
+            "listenbrainz": bool(user["lb_token"])}
+
+
+# ---------- brique 2 : decouverte ----------
+
+@api.get("/for-you")
+async def for_you(refresh: bool = False, user: dict = Depends(current_user)) -> dict:
+    return await discover.for_you(user, refresh)
+
+
+@api.get("/radio")
+async def radio(prompt: str, mode: str = "medium", user: dict = Depends(current_user)) -> dict:
+    if not user["lb_token"]:
+        raise HTTPException(400, "relie ListenBrainz dans les reglages pour la radio")
+    return {"tracks": await discover.radio(user["lb_token"], prompt[:300], mode)}
+
+
+@api.get("/similar-artists")
+async def similar_artists(name: str, user: dict = Depends(current_user)) -> dict:
+    return {"artists": await discover.similar_artists(name[:200])}
 
 
 @api.get("/import", response_class=HTMLResponse)

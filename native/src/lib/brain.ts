@@ -100,3 +100,26 @@ export async function flushListens(): Promise<void> {
     flushing = false;
   }
 }
+
+// ---------- decouverte (brique 2) ----------
+
+export type Section = { id: string; title: string; subtitle: string; tracks: Track[] };
+export type ForYou = {
+  listenbrainz: string | null;
+  sections: Section[];
+  artists: { name: string; score: number }[];
+  builtAt: number;
+};
+/** easy = que du connu, hard = que de l'inconnu (modes de la radio ListenBrainz). */
+export type DiscoveryMode = 'easy' | 'medium' | 'hard';
+
+export const forYou = (refresh = false) => call<ForYou>(`/for-you${refresh ? '?refresh=true' : ''}`);
+export async function radio(prompt: string, mode: DiscoveryMode): Promise<Track[]> {
+  return (await call<{ tracks: Track[] }>(`/radio?prompt=${encodeURIComponent(prompt)}&mode=${mode}`)).tracks;
+}
+export async function similarArtists(name: string): Promise<{ name: string; mbid: string }[]> {
+  return (await call<{ artists: { name: string; mbid: string }[] }>(`/similar-artists?name=${encodeURIComponent(name)}`)).artists;
+}
+
+/** Prompt LB Radio pour un artiste (les parentheses delimitent le nom). */
+export const artistPrompt = (name: string) => `artist:(${name.replace(/[()]/g, ' ').trim()})`;

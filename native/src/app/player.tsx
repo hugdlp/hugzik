@@ -9,8 +9,18 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LikeButton } from '@/components/like-button';
 import { TrackRow } from '@/components/track-row';
 import { Colors, Radius } from '@/constants/theme';
-import { artistLine, cover, formatTime } from '@/lib/api';
+import { artistLine, cover, formatTime, type Track } from '@/lib/api';
+import { openArtistByName } from '@/lib/navigation';
 import { usePlayer } from '@/lib/player';
+
+// le lecteur est une modale : on la ferme avant d'ouvrir la page artiste
+function openArtistOf(t: Track) {
+  router.back();
+  setTimeout(() => {
+    if (t.artistId) router.push({ pathname: '/artist/[id]', params: { id: t.artistId } });
+    else void openArtistByName(t.artist.split(',')[0]);
+  }, 350);
+}
 
 export default function PlayerScreen() {
   const { current, status, queue, toggle, next, previous, seekTo, skipTo } = usePlayer();
@@ -51,9 +61,11 @@ export default function PlayerScreen() {
                 <Text numberOfLines={2} style={styles.title}>
                   {current.title}
                 </Text>
-                <Text numberOfLines={1} style={styles.artist}>
-                  {artistLine(current)}
-                </Text>
+                <Pressable onPress={() => openArtistOf(current)}>
+                  <Text numberOfLines={1} style={styles.artist}>
+                    {artistLine(current)}
+                  </Text>
+                </Pressable>
               </View>
               <LikeButton track={current} size={26} />
             </View>

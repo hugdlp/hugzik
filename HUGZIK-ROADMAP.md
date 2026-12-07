@@ -79,7 +79,7 @@ Fork de musike, serveur sur le Pi, HTTPS par le VPS, jeton, app Expo (recherche,
 - **Correspondance** YouTube → MusicBrainz pour chaque titre écouté.
 - **Scrobbling** vers ListenBrainz avec le compte LB de chacun → leurs recos se mettent à tourner pour nous.
 
-### Brique 2 : « Pour toi », le gros gain pour peu d'effort (2 j)
+### Brique 2 : « Pour toi », le gros gain pour peu d'effort (2 j) — faite le 07/12/2026
 - Page d'accueil : *Weekly Exploration* et *Weekly Jams* de ListenBrainz, recos collaboratives, artistes similaires de ce que tu écoutes.
 - **Radio à prompt avec curseur de découverte** : LB Radio `easy / medium / hard` = « que du connu » → « que de l'inconnu ». C'est le bouton anti-bulle que Spotify n'a pas.
 - Page artiste enrichie : similaires (ListenBrainz + Last.fm + YouTube Music fusionnés), tags.

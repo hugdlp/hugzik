@@ -72,3 +72,36 @@ export function formatTime(sec: number | null | undefined): string {
   const s = Math.floor(sec % 60);
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
+
+// ---------- pages artiste / album (musike) ----------
+
+export type AlbumCard = { id: string; title: string; artist: string; year: string; thumb: string; art: string };
+export type ArtistCard = { id: string; name: string; info: string; thumb: string; art: string };
+export type ArtistPage = {
+  id: string;
+  name: string;
+  description: string;
+  banner: string;
+  tracks: Track[];
+  albums: AlbumCard[];
+  singles: AlbumCard[];
+  /** « Les fans aiment aussi » de YouTube Music (ajout hugzik dans server/). */
+  related?: ArtistCard[];
+};
+export type AlbumPage = {
+  id: string;
+  title: string;
+  artist: string;
+  artistId: string | null;
+  kind: string;
+  info: string;
+  thumb: string;
+  art: string;
+  tracks: Track[];
+};
+
+export const artistPage = (id: string) => request<ArtistPage>(`/artists/${encodeURIComponent(id)}`);
+export const albumPage = (id: string) => request<AlbumPage>(`/albums/${encodeURIComponent(id)}`);
+export async function searchArtists(q: string): Promise<ArtistCard[]> {
+  return (await request<{ artists: ArtistCard[] }>(`/search/artists?q=${encodeURIComponent(q)}`)).artists;
+}

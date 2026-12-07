@@ -110,3 +110,63 @@ async def mapping_worker() -> None:
         except Exception as e:  # le worker ne doit jamais mourir
             log.warning("mapping : %s", e)
             await asyncio.sleep(10)
+
+
+# ---------- envoi de l'historique (import Spotify, ecoutes faites avant de relier ListenBrainz) ----------
+
+_pushing: set[int] = set()
+
+
+async def push_history(user_id: int, token: str) -> None:
+    """Envoie a ListenBrainz les ecoutes pas encore transmises, par paquets (listen_type « import »)."""
+    if user_id in _pushing:
+        return
+    _pushing.add(user_id)
+    sent = 0
+    try:
+        while True:
+            async with pool.connection() as conn:
+                rows = await (
+                    await conn.execute(
+                        """SELECT id, title, artist, album, started_at, spotify_uri, track_id FROM listens
+                           WHERE user_id = %s AND NOT lb_submitted AND (
+                             (source = 'spotify' AND played_ms >= 30000)
+                             OR (source = 'hugzik' AND played_ms >= LEAST(240000, COALESCE(duration_ms, 60000) / 2)))
+                           ORDER BY started_at LIMIT 500""",
+                        (user_id,),
+                    )
+                ).fetchall()
+            if not rows:
+                break
+            payload = []
+            for r in rows:
+                info = {"submission_client": "hugzik"}
+                if r["spotify_uri"]:
+                    info |= {"music_service": "spotify.com",
+                             "spotify_id": "https://open.spotify.com/track/" + r["spotify_uri"].rsplit(":", 1)[-1]}
+                elif r["track_id"]:
+                    info |= {"music_service": "youtube.com", "origin_url": f"https://music.youtube.com/watch?v={r['track_id']}"}
+                meta = {"artist_name": r["artist"], "track_name": r["title"], "additional_info": info}
+                if r["album"]:
+                    meta["release_name"] = r["album"]
+                payload.append({"listened_at": int(r["started_at"].timestamp()), "track_metadata": meta})
+            resp = await client.post(
+                f"{API}/submit-listens", headers={"authorization": f"Token {token}"},
+                json={"listen_type": "import", "payload": payload}, timeout=60,
+            )
+            if resp.status_code == 429:
+                await asyncio.sleep(int(resp.headers.get("x-ratelimit-reset-in", "10")) + 1)
+                continue
+            if resp.status_code != 200:
+                log.warning("import LB -> %s %s", resp.status_code, resp.text[:200])
+                break
+            async with pool.connection() as conn:
+                await conn.execute("UPDATE listens SET lb_submitted = true WHERE id = ANY(%s)", ([r["id"] for r in rows],))
+            sent += len(rows)
+            if resp.headers.get("x-ratelimit-remaining") == "0":
+                await asyncio.sleep(int(resp.headers.get("x-ratelimit-reset-in", "10")) + 1)
+    except Exception as e:  # tache de fond : on journalise, on reprendra au prochain declenchement
+        log.warning("import LB : %s", e)
+    finally:
+        _pushing.discard(user_id)
+        log.info("import LB utilisateur %s : %s ecoutes envoyees", user_id, sent)

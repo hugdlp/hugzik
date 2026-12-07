@@ -60,6 +60,8 @@ export interface ArtistPage {
   tracks: Track[];
   albums: AlbumCard[];
   singles: AlbumCard[];
+  /** hugzik : « Les fans aiment aussi » de YouTube Music. */
+  related: ArtistCard[];
 }
 
 export interface AlbumPage {
@@ -359,6 +361,7 @@ const artistPage = cached(30 * MINUTE, async (key): Promise<ArtistPage> => {
     tracks,
     albums,
     singles: releaseShelves[1] ? albumCards(itemsOf(releaseShelves[1])) : [],
+    related: artistCards({ contents: page.sections }).filter((a) => a.id !== id),
   };
 });
 
@@ -480,7 +483,7 @@ export function artistCards(result: any): ArtistCard[] {
   for (const item of (Array.isArray(result?.contents) ? result.contents : []).flatMap(itemsOf)) {
     const id = item?.id;
     if (item?.item_type !== "artist" || typeof id !== "string" || !ARTIST_ID.test(id) || seen.has(id)) continue;
-    const name = text(item.name);
+    const name = text(item.name) || text(item.title); // cartes « Fans might also like » : le nom est dans title
     if (!name) continue;
     seen.add(id);
     cards.push({ id, name, info: text(item.subtitle), ...imagesOf(item) });
