@@ -91,34 +91,69 @@ export function audioHead(id: string): Promise<AudioHead | null> {
   return job;
 }
 
-/** hugzik : sert une requete Range qui commence dans le debut garde en memoire ; null = chemin normal. */
-async function serveFromHead(req: FastifyRequest, reply: FastifyReply, id: string, signal: AbortSignal) {
+/**
+ * hugzik : la suite du fichier apres le debut en memoire, depuis `from`. Memes precautions que le chemin normal :
+ * on patiente sur les 403 (YouTube retient le flux), puis une URL fraiche une fois. Null si rien ne marche.
+ */
+async function fetchRest(id: string, head: AudioHead, from: number, end: number, signal: AbortSignal) {
+  const attempt = async (url: string, headers: Record<string, string>, deadline: number) => {
+    const get = () => fetch(url, { headers: { ...headers, Range: `bytes=${from}-${end}` }, signal });
+    let res = await get();
+    while (res.status === 403 && Date.now() < deadline) {
+      await res.body?.cancel();
+      await sleep(HOLD_POLL_MS, undefined, { signal });
+      res = await get();
+    }
+    const total = Number(/\/(\d+)\s*$/.exec(res.headers.get("content-range") ?? "")?.[1]);
+    // le fichier doit etre exactement le meme que celui du debut en memoire
+    if (res.status === 206 && res.body && total === head.total) return res;
+    await res.body?.cancel();
+    return null;
+  };
+  const first = await attempt(head.url, head.headers, Date.now() + 8_000);
+  if (first) return first;
+  heads.delete(id);
+  invalidate(id);
+  const fmt = await resolveAudio(id);
+  return attempt(fmt.url, fmt.headers, holdDeadline(fmt));
+}
+
+/**
+ * hugzik : sert une requete Range qui commence dans le debut garde en memoire. Renvoie true si la reponse est partie
+ * (ne pas renvoyer `reply` : c'est un thenable, `await` attendrait la fin de l'envoi et rendrait undefined).
+ */
+async function serveFromHead(req: FastifyRequest, reply: FastifyReply, id: string, signal: AbortSignal): Promise<boolean> {
   const m = typeof req.headers.range === "string" ? /^bytes=(\d+)-(\d*)$/.exec(req.headers.range.trim()) : null;
-  if (!m || Number(m[1]) >= HEAD_BYTES) return null;
-  const head = await audioHead(id);
+  if (!m || Number(m[1]) >= HEAD_BYTES) return false;
+  const head = await audioHead(id).catch(() => null);
   const start = Number(m[1]);
-  if (!head || start >= head.buf.length) return null;
+  if (!head || start >= head.buf.length) return false;
   const end = Math.min(m[2] ? Number(m[2]) : head.total - 1, head.total - 1);
-  if (end < start) return null;
+  if (end < start) return false;
 
   // La suite est demandee tout de suite, en parallele de l'envoi du debut.
-  const rest =
-    end >= head.buf.length
-      ? fetch(head.url, { headers: { ...head.headers, Range: `bytes=${head.buf.length}-${end}` }, signal })
-      : null;
+  const rest = end >= head.buf.length ? fetchRest(id, head, head.buf.length, end, signal) : null;
   rest?.catch(() => {}); // rejet lu plus bas ; evite un rejet non gere si le lecteur coupe avant
   const first = head.buf.subarray(start, Math.min(end + 1, head.buf.length));
   async function* bytes() {
     yield first;
     if (!rest) return;
-    const res = await rest;
-    if (res.status !== 206 || !res.body) {
-      await res.body?.cancel();
-      heads.delete(id);
-      // la connexion est coupee : le lecteur redemande la suite, par le chemin normal (qui sait reessayer)
-      throw new Error(`googlevideo ${res.status} after the cached head`);
+    let res: Response | null;
+    try {
+      res = await rest;
+    } catch (e) {
+      if (signal.aborted) return; // le lecteur a raccroche : rien a signaler
+      throw e;
     }
-    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) yield chunk;
+    if (!res?.body) {
+      // la connexion est coupee : le lecteur redemande la suite, par le chemin normal (qui sait reessayer)
+      throw new Error("googlevideo refused the rest after the cached head");
+    }
+    try {
+      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) yield chunk;
+    } catch (e) {
+      if (!signal.aborted) throw e;
+    }
   }
 
   reply.code(206);
@@ -128,8 +163,12 @@ async function serveFromHead(req: FastifyRequest, reply: FastifyReply, id: strin
   reply.header("content-range", `bytes ${start}-${end}/${head.total}`);
   reply.header("content-length", end - start + 1);
   const body = Readable.from(bytes(), { objectMode: false });
-  body.on("error", () => body.destroy());
-  return reply.send(body);
+  body.on("error", (e) => {
+    req.log.warn({ videoId: id, err: e.message }, "audio head stream cut");
+    body.destroy();
+  });
+  void reply.send(body);
+  return true;
 }
 
 /**
@@ -153,8 +192,7 @@ export async function proxyStream(req: FastifyRequest, reply: FastifyReply, id: 
   });
 
   if (kind === "audio") {
-    const served = await serveFromHead(req, reply, id, controller.signal);
-    if (served) return served;
+    if (await serveFromHead(req, reply, id, controller.signal)) return reply;
   }
 
   const request = async (fmt: StreamFormat) => {

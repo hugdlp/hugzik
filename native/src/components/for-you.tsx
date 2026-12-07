@@ -13,6 +13,7 @@ import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, T
 import { ArtistBubble, TrackCard } from '@/components/cards';
 import { DaylistCard, QuickTiles } from '@/components/home-quick';
 import { RadioStations } from '@/components/home-radio';
+import { RecordTile } from '@/components/rym';
 import { MixCard } from '@/components/mix-card';
 import { Shelf } from '@/components/shelf';
 import { useChromeInset } from '@/components/ui';
@@ -177,6 +178,14 @@ export function ForYou({ header }: { header?: ReactNode }) {
       />
 
       {day && <DaylistCard day={day} />}
+
+      {!!h?.releases?.length && (
+        <Shelf title="Sorties récentes" subtitle="Tes artistes, leurs proches et du neuf dans tes genres">
+          {h.releases.map((a) => (
+            <RecordTile key={a.mbid} album={a} width={150} />
+          ))}
+        </Shelf>
+      )}
 
       <MixShelf
         title="Mix par artiste"

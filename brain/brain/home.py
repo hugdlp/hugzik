@@ -242,6 +242,73 @@ async def _familiar(user_id: int, names: list[str], tags: dict[str, dict], token
     return out[:want]
 
 
+# ---------- sorties recentes : tes artistes, leurs proches, et du neuf dans tes genres ----------
+
+async def _fresh_releases() -> list[dict]:
+    """Sorties des 30 derniers jours sur ListenBrainz (toutes, ~8 000), gardees 6 h pour tout le monde."""
+
+    async def fetch():
+        r = await http.get(f"{LB}/explore/fresh-releases/", params={"days": 30, "past": "true", "future": "false"})
+        r.raise_for_status()
+        rows = (r.json().get("payload") or {}).get("releases") or []
+        keep = ("artist_credit_name", "artist_mbids", "caa_id", "caa_release_mbid", "listen_count", "release_date",
+                "release_group_mbid", "release_group_primary_type", "release_name", "release_tags")
+        return [{k: x.get(k) for k in keep} for x in rows if x.get("release_group_mbid")]
+
+    try:
+        return await cached("fresh-releases:30", 6 * 3600, fetch)
+    except Exception as e:
+        log.warning("sorties recentes : %s", e)
+        return []
+
+
+def _release_card(x: dict, why: str) -> dict:
+    cover = (
+        f"https://coverartarchive.org/release/{x['caa_release_mbid']}/{x['caa_id']}-250.jpg"
+        if x.get("caa_id") and x.get("caa_release_mbid")
+        else f"https://coverartarchive.org/release-group/{x['release_group_mbid']}/front-250"
+    )
+    year = int(x["release_date"][:4]) if (x.get("release_date") or "")[:4].isdigit() else None
+    return {"mbid": x["release_group_mbid"], "title": x["release_name"], "artist": x["artist_credit_name"],
+            "year": year, "cover": cover, "listeners": x.get("listen_count") or 0, "why": why,
+            "date": x.get("release_date"), "type": x.get("release_group_primary_type")}
+
+
+async def _new_releases(mine: dict[str, str], close: dict[str, str], genres: list[str]) -> list[dict]:
+    """mine / close : mbid -> nom (tes artistes, leurs voisins) ; genres : tes genres, du plus au moins ecoute."""
+    rows = await _fresh_releases()
+    big = {"Album", "EP"}
+    yours, near, fresh = [], [], []
+    top_genres = set(genres[:12])
+    for x in rows:
+        ids = set(x.get("artist_mbids") or [])
+        kind = x.get("release_group_primary_type")
+        if ids & mine.keys():
+            yours.append(_release_card(x, f"Tu écoutes {mine[next(iter(ids & mine.keys()))]}"))
+        elif ids & close.keys() and kind in big:
+            near.append(_release_card(x, f"Proche de {close[next(iter(ids & close.keys()))]}"))
+        elif kind in big and x.get("artist_credit_name") != "Various Artists":
+            tags = [t for t in (x.get("release_tags") or []) if t in top_genres]
+            if tags:
+                fresh.append(_release_card(x, f"Nouveau · {tags[0]}"))
+    by_date = lambda r: r.get("date") or ""  # noqa: E731
+    yours.sort(key=by_date, reverse=True)
+    near.sort(key=lambda r: (r["listeners"], r.get("date") or ""), reverse=True)
+    fresh.sort(key=lambda r: (r["listeners"], r.get("date") or ""), reverse=True)
+    if not (yours or near or fresh):
+        # pas encore de gouts connus : les sorties les plus ecoutees du mois
+        fresh = sorted((_release_card(x, "Très écouté ce mois-ci") for x in rows
+                        if x.get("release_group_primary_type") in big), key=lambda r: r["listeners"], reverse=True)
+    # un des tiens, un proche, une decouverte : le melange
+    out, seen = [], set()
+    for i in range(30):
+        for lst in (yours, near, fresh):
+            if i < len(lst) and lst[i]["mbid"] not in seen and len(out) < 24:
+                seen.add(lst[i]["mbid"])
+                out.append(lst[i])
+    return out
+
+
 # ---------- l'accueil (cartes seulement) ----------
 
 def _home_key(user_id: int) -> str:
@@ -302,6 +369,15 @@ async def build_home(user: dict) -> dict:
         genre_mixes.append({"id": f"genre-{_slug(t)}", "kind": "genre", "title": f"Mix {t}",
                             "subtitle": _subtitle(mine) if mine else f"Le meilleur du {t}", "tag": t, "artists": mine})
 
+    # sorties recentes : tes artistes (identifiants MusicBrainz), les voisins des mix par artiste, tes genres
+    mine_ids = {info["mbid"]: info["name"] for info in (tags.get(musike.norm(n)) for n, _ in top) if info and info.get("mbid")}
+    close_ids = {
+        a["mbid"]: name
+        for name, sim in zip(favourites, similar) if isinstance(sim, list)
+        for a in sim if a.get("mbid") and a["mbid"] not in mine_ids
+    }
+    releases = await _new_releases(mine_ids, close_ids, [t for t, _ in sorted(share.items(), key=lambda kv: -kv[1])])
+
     # photos : l'artiste en tete de chaque carte, et la rangee « Tes artistes »
     leads = {m["artists"][0] for m in dailies + artist_mixes + genre_mixes if m["artists"]}
     mine_cards = {musike.norm(a["name"]): a for a in await taste(user["id"])}
@@ -319,6 +395,7 @@ async def build_home(user: dict) -> dict:
         "artistMixes": artist_mixes,
         "genreMixes": genre_mixes,
         "artists": artists,
+        "releases": releases,
     }
 
 
@@ -424,3 +501,43 @@ async def mix(user: dict, mix_id: str) -> dict:
     except asyncio.TimeoutError:
         return {"status": "building", "mix": {**m, "tracks": []}}
     return {"status": "ready", "mix": result}
+
+
+# ---------- radio : Connu / Melange / Inconnu, par rapport a TES ecoutes ----------
+# Les modes easy / hard de ListenBrainz reglent la distance au point de depart, pas la notoriete : « Connu » en
+# shoegaze sortait des groupes obscurs. Ici : Connu = tes artistes (et les classiques de l'artiste demande) d'abord,
+# Inconnu = seulement des artistes que tu n'ecoutes pas, Melange = un connu, un inconnu.
+
+def _artists_of(t: dict) -> set[str]:
+    return {musike.norm(a) for a in re.split(r",|&| feat\.? | x ", t.get("artist") or "") if musike.norm(a)}
+
+
+async def radio_for(user: dict, prompt: str, mode: str, budget: float | None) -> list[dict]:
+    rng = random.Random()
+    known = {musike.norm(n) for n in await _artist_weights(user["id"])}
+    lb_mode = {"easy": "easy", "hard": "hard"}.get(mode, "medium")
+    # Inconnu jette des titres : on en demande plus
+    tracks = await radio(user["lb_token"], prompt, lb_mode, 45 if mode == "hard" else 30, budget=budget)
+    seed = re.match(r"artist:\((.+)\)$", prompt.strip())
+    if mode == "hard":
+        drop = known | ({musike.norm(seed.group(1))} if seed else set())
+        fresh = [t for t in tracks if not (_artists_of(t) & drop)]
+        return fresh[:30] if len(fresh) >= 5 else tracks[:30]
+    mine = [t for t in tracks if _artists_of(t) & known]
+    other = [t for t in tracks if not (_artists_of(t) & known)]
+    if mode == "easy":
+        # les classiques de l'artiste demande ouvrent la radio
+        classics: list[dict] = []
+        if seed:
+            tags = await artist_tags([seed.group(1)])
+            info = tags.get(musike.norm(seed.group(1))) or {}
+            pop = await _popular(info.get("mbid"), await _lb_token(user), 6)
+            classics = await musike.resolve_many(pop, 6) if pop else []
+        out, seen = [], set()
+        for t in classics + mine + other:
+            if t["id"] not in seen:
+                seen.add(t["id"])
+                out.append(t)
+        return out[:30]
+    rng.shuffle(mine)
+    return _interleave(mine, other, 30) if mine else tracks[:30]

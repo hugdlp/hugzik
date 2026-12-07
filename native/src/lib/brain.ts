@@ -229,6 +229,8 @@ export type Home = Building & {
   artistMixes?: Mix[];
   genreMixes?: Mix[];
   artists?: TasteArtist[];
+  /** sorties du mois : tes artistes, leurs proches, du neuf dans tes genres (en alternance) */
+  releases?: (AlbumRef & { date?: string; type?: string })[];
 };
 
 const withoutTracks = (m: Mix): Mix => ({ ...m, tracks: m.tracks ?? [] });

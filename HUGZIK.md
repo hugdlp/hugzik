@@ -122,3 +122,9 @@ npx expo start --dev-client
 - `GET /brain/home/mixes/{id}` : les titres, construits à l'ouverture (6-14 s à froid) et préparés en fond juste
   après l'accueil, un mix à la fois. Titres « connus » : tes écoutes, sinon les classiques ListenBrainz de l'artiste.
 - `GET/PUT /brain/taste`, `GET /brain/taste/suggestions?seed=` (sans seed : portes d'entrée ; avec : similaires).
+- Radio Connu / Mélange / Inconnu : relatif à toi (`home.radio_for`) : Connu = classiques de l'artiste puis tes
+  artistes, Inconnu = aucun artiste de tes écoutes ni de tes choix, Mélange = alterné.
+- « Sorties récentes » sur l'accueil : sorties ListenBrainz des 30 derniers jours (`fresh-releases`, gardées 6 h),
+  un de tes artistes, un proche (voisins des mix par artiste), une découverte dans tes genres.
+- Invitation : la page `/brain/invite#token=` affiche un QR du lien `hugzik://connexion` (POST `/brain/invite/qr`,
+  segno) ; l'appareil photo de l'iPhone l'ouvre dans l'app déjà connectée, sans module caméra dans l'app.

@@ -37,8 +37,8 @@ const RADIO_REFILL_THRESHOLD = 2;
 const NATIVE_AHEAD = 2;
 // Titres suivants que le serveur prepare d'avance (URL + debut du fichier en memoire sur le Pi).
 const PREPARE_AHEAD = 3;
-// Si le premier titre tarde a charger, la suite entre quand meme dans la playlist native apres ce delai.
-const EXTEND_FALLBACK_MS = 2500;
+// Filet : si le statut 'joue' n'arrive jamais, la suite entre quand meme dans la playlist native apres ce delai.
+const EXTEND_FALLBACK_MS = 8000;
 
 let sharedPlaylist: AudioPlaylist | null = null;
 function playlistInstance(): AudioPlaylist {
@@ -139,10 +139,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
   }, [playlist, setQueueBoth, extendNative, prepareAfter]);
 
-  // Le titre en cours a charge : la suite entre dans la playlist native (sans concurrencer son demarrage).
+  // Le titre en cours joue vraiment (le temps avance depuis le lancement de la file) : la suite entre dans la
+  // playlist native. Pas sur un simple « charge » : juste apres playList(), le statut est encore celui de l'ancien
+  // titre, et la suite partait en meme temps que le premier titre (iOS la chargeait, et l'enchainait si le premier
+  // echouait).
+  const startedAt = useRef(0);
   useEffect(() => {
-    if (status.isLoaded || status.playing) extendNative(status.currentIndex + NATIVE_AHEAD);
-  }, [status.isLoaded, status.playing, status.currentIndex, extendNative]);
+    if (status.playing && status.currentTime > 0.5 && Date.now() - startedAt.current > 1000) {
+      extendNative(status.currentIndex + NATIVE_AHEAD);
+    }
+  }, [status.playing, status.currentTime, status.currentIndex, extendNative]);
 
   useEffect(
     () => () => {
@@ -173,6 +179,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       switchSession(q[0], 0);
       playlist.clear();
       nativeCount.current = 0;
+      startedAt.current = Date.now();
       setQueueBoth(q);
       // Le premier titre seul d'abord : il demarre sans partager le reseau ni le Pi avec la suite.
       extendNative(0);

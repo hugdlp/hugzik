@@ -18,7 +18,7 @@ from typing import Literal
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from . import discover, explore, friends, home, mixes, sound
@@ -361,7 +361,8 @@ async def radio(prompt: str, mode: str = "medium", user: dict = Depends(current_
     if not user["lb_token"]:
         raise HTTPException(400, "relie ListenBrainz dans les reglages pour la radio")
     # reponse des que les premiers titres sont trouves (RADIO_BUDGET), les autres se cherchent en fond
-    return {"tracks": await discover.radio(user["lb_token"], prompt[:300], mode, budget=discover.RADIO_BUDGET)}
+    # Connu / Melange / Inconnu par rapport a tes ecoutes et tes artistes choisis (home.radio_for)
+    return {"tracks": await home.radio_for(user, prompt[:300], mode, discover.RADIO_BUDGET)}
 
 
 @api.get("/similar-artists")
@@ -521,6 +522,23 @@ async def sound_path(start: str, end: str, steps: int = 12, user: dict = Depends
 @api.get("/friends/feed")
 async def friends_feed(user: dict = Depends(current_user)) -> dict:
     return await friends.feed(user["id"])
+
+
+class QrIn(BaseModel):
+    link: str = Field(max_length=600)
+
+
+@api.post("/invite/qr")
+async def invite_qr(body: QrIn) -> Response:
+    """QR code du lien hugzik:// (envoye dans le corps : le jeton ne passe ni dans l'URL ni dans les journaux).
+    Scanne avec l'appareil photo de l'iPhone, il ouvre l'app deja connectee."""
+    if not body.link.startswith("hugzik://connexion?token="):
+        raise HTTPException(400, "lien hugzik://connexion attendu")
+    import segno
+
+    buf = io.BytesIO()
+    segno.make(body.link, error="m").save(buf, kind="svg", scale=8, border=2, dark="#0b0b0d", light="#ffffff")
+    return Response(buf.getvalue(), media_type="image/svg+xml", headers={"cache-control": "no-store"})
 
 
 @api.get("/invite", response_class=HTMLResponse)
