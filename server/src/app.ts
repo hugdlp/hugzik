@@ -50,13 +50,31 @@ export async function startServer(opts: StartOptions = {}): Promise<RunningServe
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" } });
 
   // hugzik : jeton partage quand le serveur est expose sur Internet (MUSIKE_TOKEN). Vide = ouvert, comme musike.
-  // En-tete Authorization: Bearer <jeton>, ou ?t=<jeton> pour les lecteurs qui ne posent pas d'en-tete.
+  // App native : en-tete Authorization: Bearer <jeton>, ou ?t=<jeton> pour les lecteurs qui ne posent pas d'en-tete.
+  // Navigateur : ouvrir une fois /connexion?t=<jeton>, qui pose un cookie envoye ensuite par l'app web et le lecteur.
   if (config.token) {
+    const COOKIE = "hugzik_token";
+    const cookieToken = (header: string | undefined) =>
+      header
+        ?.split(";")
+        .map((c) => c.trim().split("="))
+        .find(([k]) => k === COOKIE)?.[1];
+
+    app.get("/connexion", async (req, reply) => {
+      const t = (req.query as { t?: string }).t;
+      if (t !== config.token) return reply.code(401).type("text/plain; charset=utf-8").send("Jeton invalide.");
+      return reply
+        .header("set-cookie", `${COOKIE}=${encodeURIComponent(t)}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Lax`)
+        .redirect("/");
+    });
+
     app.addHook("onRequest", async (req, reply) => {
       if (!req.url.startsWith("/api/") || req.url === "/api/health") return;
       const header = req.headers.authorization?.replace(/^Bearer\s+/i, "");
       const q = (req.query as Record<string, string | undefined> | undefined)?.t;
-      if (header !== config.token && q !== config.token) return reply.code(401).send({ error: "unauthorized" });
+      const cookie = cookieToken(req.headers.cookie);
+      const ok = [header, q, cookie && decodeURIComponent(cookie)].includes(config.token);
+      if (!ok) return reply.code(401).send({ error: "unauthorized" });
     });
   }
 

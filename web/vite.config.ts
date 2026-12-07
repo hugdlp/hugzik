@@ -74,7 +74,8 @@ export default defineConfig(({ mode }) => {
               ],
             },
             workbox: {
-              navigateFallbackDenylist: [/^\/api\//],
+              // hugzik : /connexion pose le cookie du jeton cote serveur, le service worker ne doit pas la servir
+              navigateFallbackDenylist: [/^\/api\//, /^\/connexion/],
               runtimeCaching: [
                 {
                   // Artwork only. Streams and API responses are never cached by the service worker.
