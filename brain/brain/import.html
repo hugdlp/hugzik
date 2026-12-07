@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hugzik · importer Spotify</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; background: #0b0b0c; color: #eee; max-width: 560px; margin: 0 auto; padding: 24px; }
+  h1 { font-size: 22px; } a { color: #1ed760; }
+  label { display: block; margin: 18px 0 6px; color: #aaa; font-size: 14px; }
+  input { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 8px; border: 1px solid #333; background: #17171a; color: #eee; }
+  button { margin-top: 20px; padding: 12px 20px; border: 0; border-radius: 999px; background: #1ed760; color: #000; font-weight: 700; font-size: 16px; }
+  button:disabled { opacity: .5; } #out { margin-top: 20px; white-space: pre-wrap; } ol { color: #bbb; padding-left: 20px; }
+</style>
+</head>
+<body>
+<h1>Importer ton historique Spotify</h1>
+<ol>
+  <li>Sur <a href="https://www.spotify.com/account/privacy/" target="_blank" rel="noopener">spotify.com → Confidentialité</a>, coche
+    <b>« Historique de streaming étendu »</b> et demande les données (Spotify met quelques jours à envoyer le mail).</li>
+  <li>Dépose ici le zip reçu (ou les fichiers <code>Streaming_History_Audio_*.json</code>).</li>
+</ol>
+<label for="token">Ton jeton hugzik (dans l'app : Réglages)</label>
+<input id="token" type="password" autocomplete="off">
+<label for="files">Zip ou fichiers JSON</label>
+<input id="files" type="file" multiple accept=".zip,.json">
+<button id="go">Importer</button>
+<div id="out"></div>
+<script>
+  const token = document.getElementById('token');
+  token.value = new URLSearchParams(location.hash.slice(1)).get('token') || localStorage.getItem('hugzik_token') || '';
+  document.getElementById('go').onclick = async (ev) => {
+    const out = document.getElementById('out');
+    const files = document.getElementById('files').files;
+    if (!token.value || !files.length) { out.textContent = 'Il faut le jeton et au moins un fichier.'; return; }
+    localStorage.setItem('hugzik_token', token.value);
+    const form = new FormData();
+    for (const f of files) form.append('files', f);
+    ev.target.disabled = true; out.textContent = 'Import en cours…';
+    try {
+      const res = await fetch('/brain/import/spotify', { method: 'POST', headers: { authorization: 'Bearer ' + token.value }, body: form });
+      const body = await res.json();
+      out.textContent = res.ok
+        ? `${body.music} écoutes de musique lues, ${body.added} ajoutées (${body.total} au total).`
+        : 'Erreur : ' + (body.detail || res.status);
+    } catch (e) { out.textContent = 'Erreur : ' + e; }
+    ev.target.disabled = false;
+  };
+</script>
+</body>
+</html>

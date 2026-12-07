@@ -72,7 +72,7 @@ Chaque brique se livre seule et sert tout de suite. Durées pour un MVP, en jour
 ### Brique 0 : la base (fait le 07/12)
 Fork de musike, serveur sur le Pi, HTTPS par le VPS, jeton, app Expo (recherche, lecteur, file, radio, écran verrouillé).
 
-### Brique 1 : les données, sans elles rien ne marche (2-3 j)
+### Brique 1 : les données, sans elles rien ne marche (2-3 j) — faite le 07/12/2026 (sauf playlists Exportify)
 - **Comptes** : un profil par pote (pseudo + jeton) dans hugzik-brain. musike garde une bibliothèque unique pour l'instant.
 - **Écoutes** : l'app envoie `lancé / fini / passé (à quel moment) / aimé`. **Le skip est le meilleur signal négatif**, Spotify vit dessus.
 - **Import Spotify** : l'historique étendu (paramètres de confidentialité Spotify, fichiers JSON) → des années d'écoute dès le jour 1. Plus les playlists via Exportify (musike le fait déjà).

@@ -3,6 +3,7 @@ import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 
 import { Colors } from '@/constants/theme';
+import { LibraryProvider } from '@/lib/library';
 import { PlayerProvider } from '@/lib/player';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5 * 60_000 } } });
@@ -15,15 +16,21 @@ const theme = {
 export default function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
+      <LibraryProvider>
       <PlayerProvider>
         <ThemeProvider value={theme}>
           <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: Colors.background } }}>
             <Stack.Screen name="index" />
             <Stack.Screen name="player" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="likes" />
+            <Stack.Screen name="recent" />
+            <Stack.Screen name="settings" />
+            <Stack.Screen name="connexion" />
           </Stack>
           <StatusBar style="light" />
         </ThemeProvider>
       </PlayerProvider>
+      </LibraryProvider>
     </QueryClientProvider>
   );
 }

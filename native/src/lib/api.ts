@@ -12,7 +12,7 @@ export type Track = {
   kind: 'song' | 'video';
 };
 
-const BASE_URL = (process.env.EXPO_PUBLIC_HUGZIK_URL ?? 'http://localhost:4180').replace(/\/$/, '');
+export const BASE_URL = (process.env.EXPO_PUBLIC_HUGZIK_URL ?? 'http://localhost:4180').replace(/\/$/, '');
 const TOKEN = process.env.EXPO_PUBLIC_HUGZIK_TOKEN ?? '';
 // langue des textes renvoyes par le serveur (musike : en ou pt-BR)
 const LANG = 'en';

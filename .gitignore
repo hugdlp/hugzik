@@ -20,3 +20,6 @@ server/cache/
 .env
 .DS_Store
 Thumbs.db
+
+# invitations et secrets locaux
+*.local.json

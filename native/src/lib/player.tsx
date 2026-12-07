@@ -10,6 +10,7 @@ import {
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { artistLine, cover, prepare, radioFor, streamSource, type Track } from './api';
+import { nowPlaying, recordListen } from './brain';
 
 type PlayerContextValue = {
   queue: Track[];
@@ -46,6 +47,32 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const queueRef = useRef<Track[]>([]);
   const refilling = useRef(false);
   const lockScreenActive = useRef(false);
+  // ecoute en cours, pour l'historique : titre, debut, derniere position vue
+  const session = useRef<{ track: Track; index: number; startedAt: Date; lastTime: number } | null>(null);
+
+  useEffect(() => {
+    const s = session.current;
+    // la position n'est prise que pour le titre suivi (le statut du titre suivant peut arriver avant trackChanged)
+    if (s && status.currentIndex === s.index && status.currentTime > 0) s.lastTime = status.currentTime;
+  }, [status.currentIndex, status.currentTime]);
+
+  /** Clot l'ecoute en cours (fin ou saut) puis commence celle de `track`. */
+  const switchSession = useCallback((track: Track | undefined, index: number) => {
+    const s = session.current;
+    if (s && s.track.id === track?.id && s.index === index) return;
+    if (s && s.lastTime >= 1) {
+      const duration = s.track.duration || 0;
+      const complete = duration > 0 && s.lastTime >= duration - 5;
+      void recordListen({
+        track: s.track,
+        started_at: s.startedAt.toISOString(),
+        played_ms: Math.round(s.lastTime * 1000),
+        outcome: complete ? 'complete' : 'skip',
+      });
+    }
+    session.current = track ? { track, index, startedAt: new Date(), lastTime: 0 } : null;
+    if (track) nowPlaying(track);
+  }, []);
 
   useEffect(() => {
     // doNotMix est exige par les controles de l'ecran verrouille
@@ -80,19 +107,22 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const sub = playlist.addListener('trackChanged', ({ currentIndex }) => {
       const t = queueRef.current[currentIndex];
+      switchSession(t, currentIndex);
       if (t && lockScreenActive.current) playlist.updateLockScreenMetadata(metadataOf(t));
       const upcoming = queueRef.current[currentIndex + 1];
       if (upcoming) prepare(upcoming.id);
       if (queueRef.current.length - currentIndex <= RADIO_REFILL_THRESHOLD) void refillFromRadio();
     });
     return () => sub.remove();
-  }, [playlist, refillFromRadio]);
+  }, [playlist, refillFromRadio, switchSession]);
 
   const playList = useCallback(
     (tracks: Track[], index: number) => {
       const q = tracks.slice(index);
       if (!q.length) return;
       playlist.pause();
+      if (session.current) session.current.index = -1; // la file change : l'ancien index ne veut plus rien dire
+      switchSession(q[0], 0);
       playlist.clear();
       for (const t of q) playlist.add(streamSource(t.id));
       setQueueBoth(q);
@@ -106,7 +136,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (q[1]) prepare(q[1].id);
       if (q.length <= RADIO_REFILL_THRESHOLD) void refillFromRadio();
     },
-    [playlist, refillFromRadio, setQueueBoth],
+    [playlist, refillFromRadio, setQueueBoth, switchSession],
   );
 
   const value = useMemo<PlayerContextValue>(

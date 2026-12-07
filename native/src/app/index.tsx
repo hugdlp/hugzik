@@ -1,13 +1,16 @@
 // Ecran principal : recherche (la page « pour toi » viendra avec la brique reco).
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, StyleSheet, Text, TextInput, View } from 'react-native';
+import { router } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MiniPlayer } from '@/components/mini-player';
 import { TrackRow } from '@/components/track-row';
 import { Colors, Radius } from '@/constants/theme';
 import { searchTracks } from '@/lib/api';
+import { useLibrary } from '@/lib/library';
 import { usePlayer } from '@/lib/player';
 
 function useDebounced<T>(value: T, ms: number): T {
@@ -23,6 +26,7 @@ export default function SearchScreen() {
   const [text, setText] = useState('');
   const q = useDebounced(text.trim(), 350);
   const { playList, current } = usePlayer();
+  const { user } = useLibrary();
 
   const search = useQuery({
     queryKey: ['search', q],
@@ -32,7 +36,22 @@ export default function SearchScreen() {
 
   return (
     <SafeAreaView style={styles.screen} edges={['top']}>
-      <Text style={styles.heading}>hugzik</Text>
+      <View style={styles.top}>
+        <Text style={styles.heading}>hugzik</Text>
+        {user && (
+          <>
+            <Pressable onPress={() => router.push('/likes')} hitSlop={10} accessibilityLabel="Titres likés">
+              <SymbolView name="heart" tintColor={Colors.text} size={22} />
+            </Pressable>
+            <Pressable onPress={() => router.push('/recent')} hitSlop={10} accessibilityLabel="Écoutés récemment">
+              <SymbolView name="clock.arrow.circlepath" tintColor={Colors.text} size={22} />
+            </Pressable>
+          </>
+        )}
+        <Pressable onPress={() => router.push('/settings')} hitSlop={10} accessibilityLabel="Réglages">
+          <SymbolView name={user ? 'person.crop.circle' : 'person.crop.circle.badge.plus'} tintColor={Colors.text} size={24} />
+        </Pressable>
+      </View>
       <TextInput
         value={text}
         onChangeText={setText}
@@ -75,7 +94,8 @@ export default function SearchScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.background },
-  heading: { color: Colors.text, fontSize: 28, fontWeight: '800', paddingHorizontal: 16, paddingTop: 8 },
+  top: { flexDirection: 'row', alignItems: 'center', gap: 20, paddingHorizontal: 16, paddingTop: 8 },
+  heading: { flex: 1, color: Colors.text, fontSize: 28, fontWeight: '800' },
   input: {
     marginHorizontal: 16,
     marginVertical: 12,

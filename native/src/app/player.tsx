@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { LikeButton } from '@/components/like-button';
 import { TrackRow } from '@/components/track-row';
 import { Colors, Radius } from '@/constants/theme';
 import { artistLine, cover, formatTime } from '@/lib/api';
@@ -46,12 +47,15 @@ export default function PlayerScreen() {
               transition={200}
             />
             <View style={styles.meta}>
-              <Text numberOfLines={2} style={styles.title}>
-                {current.title}
-              </Text>
-              <Text numberOfLines={1} style={styles.artist}>
-                {artistLine(current)}
-              </Text>
+              <View style={styles.metaTexts}>
+                <Text numberOfLines={2} style={styles.title}>
+                  {current.title}
+                </Text>
+                <Text numberOfLines={1} style={styles.artist}>
+                  {artistLine(current)}
+                </Text>
+              </View>
+              <LikeButton track={current} size={26} />
             </View>
 
             <Pressable
@@ -95,7 +99,8 @@ const styles = StyleSheet.create({
   close: { padding: 16, alignSelf: 'flex-start' },
   header: { alignItems: 'center', paddingHorizontal: 24 },
   cover: { borderRadius: Radius.lg, backgroundColor: Colors.surfaceHigh },
-  meta: { alignSelf: 'stretch', marginTop: 24 },
+  meta: { alignSelf: 'stretch', marginTop: 24, flexDirection: 'row', alignItems: 'center', gap: 16 },
+  metaTexts: { flex: 1, minWidth: 0 },
   title: { color: Colors.text, fontSize: 22, fontWeight: '800' },
   artist: { color: Colors.textSecondary, fontSize: 16, marginTop: 4 },
   bar: { alignSelf: 'stretch', paddingVertical: 12, marginTop: 16 },

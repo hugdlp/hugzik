@@ -5,6 +5,7 @@ import { SymbolView } from 'expo-symbols';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { LikeButton } from '@/components/like-button';
 import { Colors, Radius } from '@/constants/theme';
 import { artistLine, cover } from '@/lib/api';
 import { usePlayer } from '@/lib/player';
@@ -28,6 +29,9 @@ export function MiniPlayer() {
           <Text numberOfLines={1} style={styles.subtitle}>
             {artistLine(current)}
           </Text>
+        </View>
+        <View style={styles.button}>
+          <LikeButton track={current} size={20} />
         </View>
         <Pressable onPress={toggle} hitSlop={10} style={styles.button}>
           {status.isBuffering && !status.playing ? (

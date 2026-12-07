@@ -16,6 +16,7 @@ Les changements du fork dans `server/` restent petits et marques `hugzik` pour q
 iPhone (native/)  ──HTTPS──>  hugzik.skaterider.ovh
                                VPS : Traefik -> hugzik-gateway (sshd isole)      <- ne parle jamais a YouTube
                                         ^ tunnel SSH sortant (rien d'ouvert sur la box)
+                               VPS : /brain/* -> hugzik-brain (brain/)           <- comptes, likes, ecoutes, ListenBrainz
                                Pi 5 : hugzik-musike (server/ de ce depot)        <- seule brique qui parle a YouTube
 ```
 
@@ -24,12 +25,27 @@ iPhone (native/)  ──HTTPS──>  hugzik.skaterider.ovh
 - `MUSIKE_DIRECT_AUDIO=first` : client VISIONOS en direct, ~150 ms, fichier entier et saut OK (10/10 le 07/12/2026).
 - Changements du fork dans `server/` : jeton `MUSIKE_TOKEN` sur `/api/*` (en-tete Bearer ou `?t=`).
 
+## Cerveau (brain/)
+
+FastAPI + Postgres (base `hugzik` du Postgres de Skate Rider, role `hugzik` sans acces a `skaterider_db`).
+Migrations SQL `brain/migrations/NNN_*.sql`, appliquees au demarrage.
+
+- Comptes : un jeton par pote, l'admin le cree (`BRAIN_ADMIN_TOKEN` dans `/home/sites/hugzik/.env`) :
+  `curl -X POST -H "x-admin-token: ..." -H "content-type: application/json" -d '{"name":"pote"}' https://hugzik.skaterider.ovh/brain/admin/users`
+  -> lien `hugzik://connexion?token=...` a ouvrir sur le telephone. Jeton perdu : `POST /brain/admin/users/<nom>/token`.
+- `/brain/likes`, `/brain/recent`, `/brain/listens` (fini / passe + position), `/brain/now-playing`.
+- ListenBrainz : chaque pote colle son jeton dans Reglages ; ecoute envoyee si moitie du titre ou 4 min.
+  Correspondance YouTube -> MusicBrainz en tache de fond (lookup LB, il faut au moins un pote relie).
+- Import Spotify : page `https://hugzik.skaterider.ovh/brain/import` (zip « historique de streaming etendu »), sans doublons.
+- Docs de l'API : `/brain/docs`.
+
 ## Deployer
 
 1. Pi : `cd infra/pi`, `ssh-keygen -t ed25519 -f ./tunnel_key -N ""`, `.env` (`HUGZIK_TOKEN`, `VPS_HOST`,
    `VPS_PORT`), `docker compose up -d --build`.
 2. DNS : A `hugzik.skaterider.ovh` -> IP du VPS.
-3. VPS : `infra/vps/` dans `/home/sites/hugzik/`, `.env` avec la cle publique du tunnel, `docker compose up -d`.
+3. VPS : `infra/vps/docker-compose.yml` et `brain/` dans `/home/sites/hugzik/`, `.env` avec la cle publique du tunnel,
+   `BRAIN_DB_PASSWORD`, `BRAIN_ADMIN_TOKEN`, `BRAIN_BUILD=./brain`, puis `docker compose up -d --build`.
 4. `curl https://hugzik.skaterider.ovh/api/health`
 
 ## App native

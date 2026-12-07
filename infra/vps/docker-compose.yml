@@ -28,6 +28,26 @@ services:
       - traefik.http.routers.hugzik.tls.certresolver=le
       - traefik.http.services.hugzik.loadbalancer.server.port=4180
 
+  # Cerveau : comptes, likes, ecoutes, ListenBrainz. Base "hugzik" du Postgres de Skate Rider
+  # (role sans droit sur skaterider_db). Ne parle jamais a YouTube non plus.
+  brain:
+    build: ${BRAIN_BUILD:-../../brain}
+    container_name: hugzik-brain
+    restart: unless-stopped
+    environment:
+      BRAIN_DATABASE_URL: postgresql://hugzik:${BRAIN_DB_PASSWORD:?mot de passe de la base manquant}@${BRAIN_DB_HOST:-postgres}:5432/hugzik
+      BRAIN_ADMIN_TOKEN: ${BRAIN_ADMIN_TOKEN:?jeton admin manquant}
+    networks: [skaterider]
+    mem_limit: 256m
+    cpus: 0.5
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=skate-rider-ts-backend_default
+      - traefik.http.routers.hugzik-brain.rule=Host(`hugzik.skaterider.ovh`) && PathPrefix(`/brain`)
+      - traefik.http.routers.hugzik-brain.entrypoints=websecure
+      - traefik.http.routers.hugzik-brain.tls.certresolver=le
+      - traefik.http.services.hugzik-brain.loadbalancer.server.port=8000
+
 networks:
   skaterider:
     external: true
