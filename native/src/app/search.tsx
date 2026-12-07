@@ -54,8 +54,12 @@ export default function SearchScreen() {
     staleTime: 24 * 3600_000,
     enabled: !!user,
   });
-  const pickGenre = (genre: string) => {
-    const g = allGenres.data?.genres.find((x) => x.name.toLowerCase() === genre.toLowerCase());
+  const pickGenre = async (genre: string) => {
+    // « neo-soul » / « neo soul » : MusicBrainz n'ecrit pas toujours les tirets comme nos tuiles
+    const flat = (n: string) => n.toLowerCase().replace(/[\s-]+/g, '');
+    // liste pas encore arrivee : on l'attend plutot que de lancer une recherche de texte
+    const list = allGenres.data ?? (user ? (await allGenres.refetch()).data : undefined);
+    const g = list?.genres.find((x) => flat(x.name) === flat(genre));
     if (g) router.push({ pathname: '/genre/[mbid]', params: { mbid: g.mbid } });
     else setText(genre);
   };
@@ -74,7 +78,7 @@ export default function SearchScreen() {
         <View style={styles.browseHead}>
           <SectionHeader title="Parcourir tout" />
         </View>
-        <GenreGrid onPick={pickGenre} />
+        <GenreGrid onPick={(g) => void pickGenre(g)} />
       </ScrollView>
     ) : search.isFetching && !search.data ? (
       <Loading />

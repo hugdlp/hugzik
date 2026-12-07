@@ -180,7 +180,10 @@ async def _new_from_neighbours(seeds: list[dict], known: set[str], token: str | 
 
         async def top(mbid=c["mbid"]):
             r = await http.get(f"{LB}/popularity/top-recordings-for-artist/{mbid}", headers={"authorization": f"Token {token}"})
-            data = r.json() if r.status_code == 200 else []
+            if r.status_code == 404:
+                return []
+            r.raise_for_status()  # 429 / 5xx : rien n'est garde (meme cle que home._popular)
+            data = r.json()
             return [
                 {"title": x["recording_name"], "artist": x["artist_name"], "duration_ms": x.get("length"), "mbid": x.get("recording_mbid")}
                 for x in data[:5]

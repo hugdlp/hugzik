@@ -37,6 +37,8 @@ function holdDeadline(fmt: StreamFormat): number {
 const HEAD_BYTES = 256 * 1024;
 const HEAD_TTL_MS = 10 * 60_000;
 const HEADS_MAX = 40;
+// attente maximale de la reponse de googlevideo pour la suite avant d'envoyer le debut (~0,3 s d'habitude)
+const REST_WAIT_MS = 1200;
 
 interface AudioHead {
   buf: Buffer;
@@ -131,9 +133,15 @@ async function serveFromHead(req: FastifyRequest, reply: FastifyReply, id: strin
   const end = Math.min(m[2] ? Number(m[2]) : head.total - 1, head.total - 1);
   if (end < start) return false;
 
-  // La suite est demandee tout de suite, en parallele de l'envoi du debut.
+  // La suite est demandee tout de suite. On attend sa reponse un court instant avant d'envoyer quoi que ce soit :
+  // si googlevideo la refuse (ou sert un autre fichier), la requete passe par le chemin normal au lieu d'etre coupee
+  // au milieu (le lecteur iOS marquait alors le titre en echec et passait au suivant).
   const rest = end >= head.buf.length ? fetchRest(id, head, head.buf.length, end, signal) : null;
   rest?.catch(() => {}); // rejet lu plus bas ; evite un rejet non gere si le lecteur coupe avant
+  if (rest) {
+    const early = await Promise.race([rest.catch(() => null), sleep(REST_WAIT_MS).then(() => "late" as const)]);
+    if (early === null) return false;
+  }
   const first = head.buf.subarray(start, Math.min(end + 1, head.buf.length));
   async function* bytes() {
     yield first;

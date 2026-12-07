@@ -43,6 +43,8 @@ async def peek(key: str) -> tuple[object, float] | None:
 
 
 _inflight: dict[str, asyncio.Task] = {}
+# version des gouts par personne (memoire du processus) : une construction d'accueil la note au depart
+_taste_rev: dict[int, int] = {}
 
 
 def build(key: str, fetch) -> asyncio.Task:
@@ -169,6 +171,11 @@ async def set_taste(user_id: int, artists: list[dict]) -> list[dict]:
                     (user_id, key, a["name"], a.get("artistId"), a.get("thumb")),
                 )
             await conn.execute("DELETE FROM web_cache WHERE key = %s", (_home_key(user_id),))
+    # une construction deja lancee (avec les anciens gouts) ne doit pas ecrire par-dessus
+    _taste_rev[user_id] = _taste_rev.get(user_id, 0) + 1
+    old = _inflight.pop(_home_key(user_id), None)
+    if old is not None and not old.done():
+        old.cancel()
     return await taste(user_id)
 
 
@@ -206,7 +213,10 @@ async def _popular(mbid: str | None, token: str | None, n: int) -> list[dict]:
 
     async def fetch():
         r = await http.get(f"{LB}/popularity/top-recordings-for-artist/{mbid}", headers={"authorization": f"Token {token}"})
-        data = r.json() if r.status_code == 200 else []
+        if r.status_code == 404:
+            return []
+        r.raise_for_status()  # 429 / 5xx : rien n'est garde, on reessaiera
+        data = r.json()
         return [
             {"title": x["recording_name"], "artist": x["artist_name"], "duration_ms": x.get("length"), "mbid": x.get("recording_mbid")}
             for x in data[:10]
@@ -319,7 +329,19 @@ def _subtitle(names: list[str]) -> str:
     return f"{', '.join(names[:3])} et plus" if len(names) > 3 else ", ".join(names)
 
 
+class TasteChanged(Exception):
+    """Les gouts ont change pendant la construction de l'accueil : resultat jete."""
+
+
 async def build_home(user: dict) -> dict:
+    rev = _taste_rev.get(user["id"], 0)
+    data = await _build_home(user)
+    if _taste_rev.get(user["id"], 0) != rev:
+        raise TasteChanged()
+    return data
+
+
+async def _build_home(user: dict) -> dict:
     rng = random.Random(f"{user['id']}:{date.today()}")
     weights = await _artist_weights(user["id"])
     top = sorted(weights.items(), key=lambda kv: -kv[1])[:90]
@@ -400,6 +422,7 @@ async def build_home(user: dict) -> dict:
 
 
 _prewarming: set[int] = set()
+_background: set[asyncio.Task] = set()
 
 
 async def _prewarm(user: dict, home_data: dict) -> None:
@@ -408,16 +431,22 @@ async def _prewarm(user: dict, home_data: dict) -> None:
         return
     _prewarming.add(user["id"])
     try:
-        for m in home_data["dailyMixes"] + home_data["artistMixes"] + home_data["genreMixes"]:
-            key = _mix_key(user["id"], home_data["builtAt"], m["id"])
-            if await peek(key):
-                continue
-            try:
-                await build(key, lambda m=m: build_mix(user, m))
-            except Exception as e:
-                log.warning("mix %s : %s", m["id"], e)
+        await _prewarm_all(user, home_data)
+    except Exception as e:  # base ou source en panne : on reessaiera au prochain accueil
+        log.warning("preparation des mix : %s", e)
     finally:
         _prewarming.discard(user["id"])
+
+
+async def _prewarm_all(user: dict, home_data: dict) -> None:
+    for m in home_data["dailyMixes"] + home_data["artistMixes"] + home_data["genreMixes"]:
+        key = _mix_key(user["id"], home_data["builtAt"], m["id"])
+        if await peek(key):
+            continue
+        try:
+            await build(key, lambda m=m: build_mix(user, m))
+        except Exception as e:
+            log.warning("mix %s : %s", m["id"], e)
 
 
 async def home(user: dict) -> dict:
@@ -429,12 +458,19 @@ async def home(user: dict) -> dict:
         data, age = hit
         if age >= HOME_TTL:
             build(key, lambda: build_home(user))  # perime : servi tout de suite, refait en fond
-        asyncio.create_task(_prewarm(user, data))
+        t = asyncio.create_task(_prewarm(user, data))
+        _background.add(t)  # asyncio ne garde qu'une reference faible aux taches
+        t.add_done_callback(_background.discard)
         return {"status": "ready", **base, **data}
     task = build(key, lambda: build_home(user))
     try:
         await asyncio.wait_for(asyncio.shield(task), timeout=FIRST_WAIT)
     except asyncio.TimeoutError:
+        return {"status": "building", **base}
+    except (asyncio.CancelledError, TasteChanged):
+        # gouts changes pendant la construction : la nouvelle part au prochain appel
+        if asyncio.current_task() and asyncio.current_task().cancelling():
+            raise
         return {"status": "building", **base}
     except Exception as e:
         log.warning("accueil : %s", e)
@@ -490,7 +526,15 @@ async def mix(user: dict, mix_id: str) -> dict:
         return {"status": data.get("status", "building")}
     m = next((x for x in data["dailyMixes"] + data["artistMixes"] + data["genreMixes"] if x["id"] == mix_id), None)
     if not m:
-        return {"status": "ready", "mix": None}
+        # carte d'un accueil precedent (gouts changes, accueil refait) : le dernier mix construit sous ce nom
+        async with pool.connection() as conn:
+            row = await (
+                await conn.execute(
+                    "SELECT payload FROM web_cache WHERE key LIKE %s ORDER BY fetched_at DESC LIMIT 1",
+                    (f"home-mix:{user['id']}:%:{mix_id}",),
+                )
+            ).fetchone()
+        return {"status": "ready", "mix": row["payload"] if row else None}
     key = _mix_key(user["id"], data["builtAt"], mix_id)
     hit = await peek(key)
     if hit:
@@ -509,7 +553,11 @@ async def mix(user: dict, mix_id: str) -> dict:
 # Inconnu = seulement des artistes que tu n'ecoutes pas, Melange = un connu, un inconnu.
 
 def _artists_of(t: dict) -> set[str]:
-    return {musike.norm(a) for a in re.split(r",|&| feat\.? | x ", t.get("artist") or "") if musike.norm(a)}
+    """Noms normalises d'un titre : chaque artiste credite, plus le credit entier et sa premiere partie
+    (« Simon & Garfunkel » doit rester reconnu tel quel, comme dans tes ecoutes)."""
+    credit = t.get("artist") or ""
+    parts = [*re.split(r",|&| feat\.? | x ", credit), credit, credit.split(",")[0]]
+    return {musike.norm(a) for a in parts if musike.norm(a)}
 
 
 async def radio_for(user: dict, prompt: str, mode: str, budget: float | None) -> list[dict]:

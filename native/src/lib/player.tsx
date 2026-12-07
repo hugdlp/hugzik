@@ -139,13 +139,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
   }, [playlist, setQueueBoth, extendNative, prepareAfter]);
 
-  // Le titre en cours joue vraiment (le temps avance depuis le lancement de la file) : la suite entre dans la
-  // playlist native. Pas sur un simple « charge » : juste apres playList(), le statut est encore celui de l'ancien
-  // titre, et la suite partait en meme temps que le premier titre (iOS la chargeait, et l'enchainait si le premier
-  // echouait).
-  const startedAt = useRef(0);
+  // Le titre lance par playList() joue vraiment : la suite entre dans la playlist native. Juste apres playList(), le
+  // statut decrit encore l'ancienne file (lecture, position, index) : on attend qu'il soit repasse par un etat
+  // « pas en lecture » ou un debut de titre, puis que le temps avance. Sinon la suite partait avec le premier titre
+  // (iOS la chargeait, et l'enchainait si le premier echouait).
+  const awaitingStart = useRef(false);
+  const sawReset = useRef(false);
   useEffect(() => {
-    if (status.playing && status.currentTime > 0.5 && Date.now() - startedAt.current > 1000) {
+    if (!awaitingStart.current) {
+      if (status.playing && status.currentTime > 0.5) extendNative(status.currentIndex + NATIVE_AHEAD);
+      return;
+    }
+    if (!status.playing || status.currentTime < 0.5) sawReset.current = true;
+    else if (sawReset.current && status.currentIndex < nativeCount.current) {
+      awaitingStart.current = false;
       extendNative(status.currentIndex + NATIVE_AHEAD);
     }
   }, [status.playing, status.currentTime, status.currentIndex, extendNative]);
@@ -163,7 +170,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const t = queueRef.current[currentIndex];
       switchSession(t, currentIndex);
       if (t && lockScreenActive.current) playlist.updateLockScreenMetadata(metadataOf(t));
-      extendNative(currentIndex + NATIVE_AHEAD);
+      // file toute neuve : la suite attend que le premier titre joue (effet ci-dessus)
+      if (!awaitingStart.current) extendNative(currentIndex + NATIVE_AHEAD);
       prepareAfter(currentIndex);
       if (queueRef.current.length - currentIndex <= RADIO_REFILL_THRESHOLD) void refillFromRadio();
     });
@@ -179,7 +187,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       switchSession(q[0], 0);
       playlist.clear();
       nativeCount.current = 0;
-      startedAt.current = Date.now();
+      awaitingStart.current = true;
+      sawReset.current = false;
       setQueueBoth(q);
       // Le premier titre seul d'abord : il demarre sans partager le reseau ni le Pi avec la suite.
       extendNative(0);
@@ -193,7 +202,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       lockScreenActive.current = true;
       prepareAfter(0);
       if (extendTimer.current) clearTimeout(extendTimer.current);
-      extendTimer.current = setTimeout(() => extendNative(playlist.currentIndex + NATIVE_AHEAD), EXTEND_FALLBACK_MS);
+      extendTimer.current = setTimeout(() => {
+        awaitingStart.current = false;
+        extendNative(playlist.currentIndex + NATIVE_AHEAD);
+      }, EXTEND_FALLBACK_MS);
       if (q.length <= RADIO_REFILL_THRESHOLD) void refillFromRadio();
     },
     [playlist, refillFromRadio, setQueueBoth, switchSession, extendNative, prepareAfter],
