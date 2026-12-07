@@ -123,3 +123,52 @@ export async function similarArtists(name: string): Promise<{ name: string; mbid
 
 /** Prompt LB Radio pour un artiste (les parentheses delimitent le nom). */
 export const artistPrompt = (name: string) => `artist:(${name.replace(/[()]/g, ' ').trim()})`;
+
+// ---------- exploration facon Rate Your Music (brique 3) ----------
+
+export type GenreRef = { mbid: string; name: string };
+export type AlbumRef = {
+  mbid: string;
+  title: string;
+  artist: string;
+  year: number | null;
+  cover: string;
+  listeners?: number;
+  /** pourquoi on te le propose (terriers) */
+  why?: string;
+};
+export type GenrePage = GenreRef & {
+  description: string;
+  parents: GenreRef[];
+  children: GenreRef[];
+  albums: AlbumRef[];
+  deeper: AlbumRef[];
+  artists: string[];
+};
+export type FriendRating = { name: string; rating: number };
+export type Ratings = { myRating: number | null; average: number | null; friends: FriendRating[] };
+export type RecordPage = AlbumRef &
+  Ratings & {
+    artistMbid: string | null;
+    type: string;
+    genres: GenreRef[];
+    label: string | null;
+    country: string | null;
+    listeners: number;
+    holes: { title: string; items: AlbumRef[] }[];
+  };
+export type ChartEntry = AlbumRef & { average: number; votes: number; myRating: number | null; ratings: FriendRating[] };
+
+export const genres = () => call<{ genres: GenreRef[]; mine: GenreRef[] }>('/genres');
+export const genrePage = (mbid: string) => call<GenrePage>(`/genres/${mbid}`);
+export const recordPage = (mbid: string) => call<RecordPage>(`/albums/${mbid}`);
+export const recordYoutubeAlbum = async (mbid: string) => (await call<{ album: string | null }>(`/albums/${mbid}/youtube`)).album;
+/** `rating` en demi-etoiles (1 a 10), null pour retirer la note. */
+export const rateRecord = (mbid: string, rating: number | null) =>
+  call<Ratings>(`/albums/${mbid}/rating`, { method: 'PUT', body: { rating } });
+export async function charts(params: { who: 'friends' | 'me'; decade?: number; genre?: string }): Promise<ChartEntry[]> {
+  const q = new URLSearchParams({ who: params.who });
+  if (params.decade) q.set('decade', String(params.decade));
+  if (params.genre) q.set('genre', params.genre);
+  return (await call<{ albums: ChartEntry[] }>(`/charts?${q}`)).albums;
+}

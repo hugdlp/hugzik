@@ -16,11 +16,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPException, UploadFile
-from fastapi.responses import HTMLResponse
+import httpx
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from . import discover
+from . import discover, explore
 from . import listenbrainz as lb
 from .db import migrate, pool
 
@@ -33,12 +34,20 @@ async def lifespan(_: FastAPI):
     await pool.open()
     await migrate()
     worker = asyncio.create_task(lb.mapping_worker())
+    warm = asyncio.create_task(explore.warm())
     yield
     worker.cancel()
+    warm.cancel()
     await pool.close()
 
 
 app = FastAPI(title="hugzik-brain", lifespan=lifespan, docs_url="/brain/docs", openapi_url="/brain/openapi.json")
+
+
+@app.exception_handler(httpx.HTTPError)
+async def source_down(_: Request, e: httpx.HTTPError) -> JSONResponse:
+    # MusicBrainz / Wikidata / ListenBrainz en panne ou sature : erreur claire plutot qu'un 500
+    return JSONResponse({"detail": "source musicale indisponible, réessaie dans un moment"}, status_code=503)
 api = APIRouter(prefix="/brain")
 
 
@@ -346,6 +355,66 @@ async def radio(prompt: str, mode: str = "medium", user: dict = Depends(current_
 @api.get("/similar-artists")
 async def similar_artists(name: str, user: dict = Depends(current_user)) -> dict:
     return {"artists": await discover.similar_artists(name[:200])}
+
+
+# ---------- brique 3 : genres, albums, notes ----------
+
+def _mbid(value: str) -> str:
+    if not explore.UUID.match(value):
+        raise HTTPException(400, "identifiant MusicBrainz invalide")
+    return value
+
+
+class RatingIn(BaseModel):
+    rating: int | None = Field(default=None, ge=1, le=10)  # demi-etoiles, None = retirer
+
+
+@api.get("/genres")
+async def genres(user: dict = Depends(current_user)) -> dict:
+    index, mine = await asyncio.gather(explore.genre_index(), explore.my_genres(user["id"]))
+    return {"genres": index, "mine": mine}
+
+
+@api.get("/genres/{mbid}")
+async def genre(mbid: str, user: dict = Depends(current_user)) -> dict:
+    page = await explore.genre_page(_mbid(mbid))
+    if not page:
+        raise HTTPException(404, "genre inconnu")
+    return page
+
+
+@api.get("/albums/{mbid}")
+async def album(mbid: str, user: dict = Depends(current_user)) -> dict:
+    page = await explore.album_page(_mbid(mbid), user["id"])
+    if not page:
+        raise HTTPException(404, "album inconnu")
+    return page
+
+
+@api.get("/albums/{mbid}/youtube")
+async def album_youtube(mbid: str, user: dict = Depends(current_user)) -> dict:
+    return {"album": await explore.youtube_album(_mbid(mbid))}
+
+
+@api.put("/albums/{mbid}/rating")
+async def rate(mbid: str, body: RatingIn, user: dict = Depends(current_user)) -> dict:
+    try:
+        return await explore.set_rating(user["id"], _mbid(mbid), body.rating)
+    except Exception as e:
+        if "foreign key" in str(e).lower():
+            raise HTTPException(404, "ouvre la fiche de l'album avant de le noter")
+        raise
+
+
+@api.get("/charts")
+async def charts(
+    who: Literal["friends", "me"] = "friends",
+    year: int | None = None,
+    decade: int | None = None,
+    genre: str | None = None,
+    user: dict = Depends(current_user),
+) -> dict:
+    return {"albums": await explore.charts(user["id"], who, year, decade, genre)}
 
 
 @api.get("/import", response_class=HTMLResponse)

@@ -43,6 +43,14 @@ Migrations SQL `brain/migrations/NNN_*.sql`, appliquees au demarrage.
   Les morceaux MusicBrainz deviennent des titres YouTube par la recherche de musike sur le Pi, via le tunnel
   (`hugzik-gateway:4180`, `BRAIN_MUSIKE_TOKEN`) : table `resolutions` (titre + artiste, reprises ecartees).
 - Relier ListenBrainz envoie l'historique (import Spotify compris) en `import` : c'est ce qui lance les recos LB.
+- Exploration (brique 3, facon Rate Your Music) : `/brain/genres` (2 230 genres MusicBrainz + tes genres),
+  `/brain/genres/<mbid>` (Wikidata : description, genres parents / enfants, canon trie par nombre d'articles Wikipedia ;
+  « plus profond » = recherche MusicBrainz par tag ; auditeurs ListenBrainz -> pepites < 500),
+  `/brain/albums/<mbid>` (fiche MusicBrainz + terriers Wikidata : membres ailleurs, producteur, meme label a la meme
+  epoque, meme genre la meme annee ; chaque album dit pourquoi), `/brain/albums/<mbid>/youtube` (album YouTube Music
+  trouve par musike), notes en demi-etoiles `PUT /brain/albums/<mbid>/rating`, `/brain/charts?who=&decade=&genre=`.
+  Cache `web_cache` (genres 30 j, pages 7 j). MusicBrainz : 1 requete / s et souvent sature (503 « global ») ->
+  premiere ouverture lente (jusqu'a ~1 min), ensuite instantane.
 - musike (fork) : la page artiste renvoie aussi `related` (« Fans might also like » de YouTube Music).
 - Docs de l'API : `/brain/docs`.
 

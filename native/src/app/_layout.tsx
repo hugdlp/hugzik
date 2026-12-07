@@ -28,6 +28,10 @@ export default function RootLayout() {
             <Stack.Screen name="connexion" />
             <Stack.Screen name="artist/[id]" />
             <Stack.Screen name="album/[id]" />
+            <Stack.Screen name="explore" />
+            <Stack.Screen name="genre/[mbid]" />
+            <Stack.Screen name="record/[mbid]" />
+            <Stack.Screen name="charts" />
           </Stack>
           <StatusBar style="light" />
         </ThemeProvider>

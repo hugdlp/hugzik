@@ -84,7 +84,7 @@ Fork de musike, serveur sur le Pi, HTTPS par le VPS, jeton, app Expo (recherche,
 - **Radio à prompt avec curseur de découverte** : LB Radio `easy / medium / hard` = « que du connu » → « que de l'inconnu ». C'est le bouton anti-bulle que Spotify n'a pas.
 - Page artiste enrichie : similaires (ListenBrainz + Last.fm + YouTube Music fusionnés), tags.
 
-### Brique 3 : découverte façon Rate Your Music (5-7 j)
+### Brique 3 : découverte façon Rate Your Music (5-7 j) — faite le 07/12/2026 (sans Discogs : canon Wikidata + MusicBrainz)
 - **Encyclopédie des genres** : hiérarchie MusicBrainz + styles Discogs, une page par genre avec ses albums clés, ses artistes et ses sous-genres. Navigation de genre en genre.
 - **L'album d'abord** : fiches album (année, label, pays, styles, crédits), écoute de l'album entier.
 - **Notes ½ à 5 entre potes** et classements « top de l'année / du genre / des potes ». Notre RYM privé.

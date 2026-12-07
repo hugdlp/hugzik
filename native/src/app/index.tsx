@@ -48,6 +48,9 @@ export default function SearchScreen() {
         <Text style={styles.heading}>hugzik</Text>
         {user && (
           <>
+            <Pressable onPress={() => router.push('/explore')} hitSlop={10} accessibilityLabel="Explorer les genres">
+              <SymbolView name="safari" tintColor={Colors.text} size={22} />
+            </Pressable>
             <Pressable onPress={() => router.push('/likes')} hitSlop={10} accessibilityLabel="Titres likés">
               <SymbolView name="heart" tintColor={Colors.text} size={22} />
             </Pressable>
