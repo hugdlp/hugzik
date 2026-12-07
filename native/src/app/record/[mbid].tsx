@@ -13,7 +13,7 @@ import { Shelf } from '@/components/shelf';
 import { EmptyState, HeroHeader, PlayButton, Screen, SectionHeader, TopBar, useChromeInset } from '@/components/ui';
 import { Colors, Radius, Spacing, Type } from '@/constants/theme';
 import { albumPage, prepareMany } from '@/lib/api';
-import { rateRecord, recordPage, recordYoutubeAlbum, type RecordPage } from '@/lib/brain';
+import { rateRecord, recordPage, recordTracks, recordYoutubeAlbum, type RecordPage } from '@/lib/brain';
 import { openArtistByName } from '@/lib/navigation';
 import { usePlayer } from '@/lib/player';
 
@@ -52,13 +52,15 @@ export default function RecordScreen() {
     queryFn: async () => {
       const id = await recordYoutubeAlbum(mbid);
       const page = id ? await albumPage(id) : null;
+      // pas d'album entier sur YouTube Music (single avec feat., sortie toute fraiche) : titre par titre
+      const list = page?.tracks.length ? page.tracks : await recordTracks(mbid);
       // le premier titre est pret cote serveur avant meme qu'on appuie sur « Ecouter »
-      if (page?.tracks.length)
+      if (list.length)
         prepareMany(
-          page.tracks.map((t) => t.id),
+          list.map((t) => t.id),
           1,
         );
-      return page;
+      return { tracks: list };
     },
     staleTime: 3600_000,
   });

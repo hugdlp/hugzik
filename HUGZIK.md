@@ -126,5 +126,7 @@ npx expo start --dev-client
   artistes, Inconnu = aucun artiste de tes écoutes ni de tes choix, Mélange = alterné.
 - « Sorties récentes » sur l'accueil : sorties ListenBrainz des 30 derniers jours (`fresh-releases`, gardées 6 h),
   un de tes artistes, un proche (voisins des mix par artiste), une découverte dans tes genres.
+  Écoute : album YouTube Music (recherche sans les « feat. »), sinon titre par titre depuis la tracklist
+  MusicBrainz (`GET /brain/albums/{mbid}/tracks`, gardé 7 j). Une sortie absente de YouTube reste muette.
 - Invitation : la page `/brain/invite#token=` affiche un QR du lien `hugzik://connexion` (POST `/brain/invite/qr`,
   segno) ; l'appareil photo de l'iPhone l'ouvre dans l'app déjà connectée, sans module caméra dans l'app.

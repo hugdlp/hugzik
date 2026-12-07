@@ -411,6 +411,12 @@ async def album_youtube(mbid: str, user: dict = Depends(current_user)) -> dict:
     return {"album": await explore.youtube_album(_mbid(mbid))}
 
 
+@api.get("/albums/{mbid}/tracks")
+async def album_tracks(mbid: str, user: dict = Depends(current_user)) -> dict:
+    """Pas d'album YouTube Music : les titres de la liste MusicBrainz trouves un par un sur YouTube."""
+    return {"tracks": await explore.album_tracks(_mbid(mbid))}
+
+
 @api.put("/albums/{mbid}/rating")
 async def rate(mbid: str, body: RatingIn, user: dict = Depends(current_user)) -> dict:
     try:

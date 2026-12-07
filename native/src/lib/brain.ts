@@ -180,6 +180,8 @@ export const genrePage = (mbid: string) => call<GenrePage>(`/genres/${mbid}`);
 export const recordPage = (mbid: string) => call<RecordPage>(`/albums/${mbid}`);
 export const recordYoutubeAlbum = async (mbid: string) =>
   (await call<{ album: string | null }>(`/albums/${mbid}/youtube`)).album;
+/** Titres de l'album un par un (tracklist MusicBrainz), quand YouTube Music n'a pas l'album entier. */
+export const recordTracks = async (mbid: string) => (await call<{ tracks: Track[] }>(`/albums/${mbid}/tracks`)).tracks;
 /** `rating` en demi-etoiles (1 a 10), null pour retirer la note. */
 export const rateRecord = (mbid: string, rating: number | null) =>
   call<Ratings>(`/albums/${mbid}/rating`, { method: 'PUT', body: { rating } });

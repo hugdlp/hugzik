@@ -521,13 +521,15 @@ async def youtube_album(mbid: str) -> str | None:
         return None
     if row["ytm_album"]:
         return row["ytm_album"]
+    # « Didi Chung feat.Jennifer Haze » : YouTube Music range l'album sous l'artiste principal
+    main_artist = re.split(r"\s*(?:\bfeat\.?|\bft\.|,|&)\s*", row["artist"], maxsplit=1, flags=re.I)[0] or row["artist"]
     async with musike._slots:
-        r = await musike.client.get(f"{musike.MUSIKE_URL}/api/search/albums", params={"q": f"{row['artist']} {row['title']}"[:200]})
+        r = await musike.client.get(f"{musike.MUSIKE_URL}/api/search/albums", params={"q": f"{main_artist} {row['title']}"[:200]})
     albums = r.json().get("albums", []) if r.status_code == 200 else []
 
     def score(a: dict) -> float:
         t = SequenceMatcher(None, musike.norm(row["title"]), musike.norm(a.get("title", ""))).ratio()
-        wa, aa = musike.norm(row["artist"]), musike.norm(a.get("artist", ""))
+        wa, aa = musike.norm(main_artist), musike.norm(a.get("artist", ""))
         art = 1.0 if wa and aa and (wa in aa or aa in wa) else SequenceMatcher(None, wa, aa).ratio()
         return t * 0.6 + art * 0.4 if art >= 0.5 else 0.0
 
@@ -537,6 +539,29 @@ async def youtube_album(mbid: str) -> str | None:
     async with pool.connection() as conn:
         await conn.execute("UPDATE albums SET ytm_album = %s WHERE mbid = %s", (best["id"], mbid))
     return best["id"]
+
+
+async def album_tracks(mbid: str) -> list[dict]:
+    """Les titres d'un album absent de YouTube Music en tant qu'album (singles, EP, sorties toutes fraiches) :
+    sa liste MusicBrainz, cherchee titre par titre sur YouTube (meme recherche stricte que les radios)."""
+
+    async def fetch():
+        data = await mb("/release", urgent=True, **{"release-group": mbid, "inc": "recordings+artist-credits", "limit": 5})
+        releases = data.get("releases") or []
+        # la sortie la plus complete du groupe (edition numerique, deluxe...)
+        rel = max(releases, key=lambda r: sum(len(m.get("tracks") or []) for m in r.get("media") or []), default=None)
+        if not rel:
+            return []
+        items = []
+        for medium in rel.get("media") or []:
+            for t in medium.get("tracks") or []:
+                rec = t.get("recording") or {}
+                credit = "".join(c.get("name", "") + c.get("joinphrase", "") for c in t.get("artist-credit") or rec.get("artist-credit") or [])
+                items.append({"title": t.get("title") or rec.get("title", ""), "artist": credit,
+                              "duration_ms": t.get("length") or rec.get("length"), "mbid": rec.get("id")})
+        return await musike.resolve_many(items[:40], 40)
+
+    return await cached(f"album-tracks:{mbid}", 7 * DAY, fetch)
 
 
 # ---------- classements ----------
