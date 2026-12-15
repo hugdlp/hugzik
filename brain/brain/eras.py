@@ -1,4 +1,5 @@
-"""Mix d'une annee et mix d'un pays (carte de l'onglet Explorer), ouverts comme une radio : `year:1987`, `country:FR`.
+"""Mix d'une annee, d'un pays (carte de l'onglet Explorer) et radio d'un titre (lecteur), ouverts comme une radio :
+`year:1987`, `country:FR`, `track:<id>`.
 
 Les deux font un grand vivier de titres, que `home.radio_for` trie ensuite selon le mode Connu / Melange / Inconnu
 (tes artistes d'un cote, les autres de l'autre) : ce qui te plait, et des fois loin de tes sentiers battus.
@@ -26,6 +27,7 @@ log = logging.getLogger("brain.eras")
 
 YEAR_RE = re.compile(r"year:(\d{4})$")
 COUNTRY_RE = re.compile(r"country:([A-Z]{2})$")
+TRACK_RE = re.compile(r"track:([A-Za-z0-9_-]{6,40})$")
 
 
 def parse(prompt: str) -> tuple[str, str] | None:
@@ -34,6 +36,8 @@ def parse(prompt: str) -> tuple[str, str] | None:
         return "year", m.group(1)
     if m := COUNTRY_RE.match(p):
         return "country", m.group(1)
+    if m := TRACK_RE.match(p):
+        return "track", m.group(1)
     return None
 
 
@@ -44,6 +48,8 @@ async def pool_for(user: dict, prompt: str, token: str | None) -> list[dict] | N
         return None
     if kind[0] == "year":
         return await year_pool(user, int(kind[1]), token)
+    if kind[0] == "track":
+        return await track_pool(user, kind[1], token)
     return await country_pool(user, kind[1], token)
 
 
@@ -228,3 +234,26 @@ async def country_pool(user: dict, cc: str, token: str | None) -> list[dict]:
     out = _round_robin(lists)
     log.info("mix pays %s : %s -> %d titres", cc, ", ".join(g["n"] for g in pick), len(out))
     return out
+
+
+# ---------- titre (bouton Radio du lecteur) ----------
+
+async def track_pool(user: dict, track_id: str, token: str | None) -> list[dict]:
+    """Le titre, puis ceux qui ont le meme son (empreinte audio), meles a la radio de son artiste."""
+    from . import sound
+
+    seed = await sound._tracks([track_id])
+    if not seed:
+        return []
+    near = await sound.similar(track_id, 30)
+    alike = list(near.get("tracks") or [])
+    artist = (seed[0].get("artist") or "").split(",")[0].strip()
+    around: list[dict] = []
+    if token and artist:
+        try:
+            around = await radio(token, f"artist:({artist})", "medium", 40)
+        except Exception as e:
+            log.warning("radio %s : %s", artist, e)
+    rest = _round_robin([alike, around])
+    log.info("radio titre %s : %d meme son, %d autour de %s", track_id, len(alike), len(around), artist)
+    return seed + [t for t in rest if t["id"] != track_id]

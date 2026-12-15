@@ -579,6 +579,13 @@ def _artists_of(t: dict) -> set[str]:
 
 
 async def radio_for(user: dict, prompt: str, mode: str, budget: float | None) -> list[dict]:
+    """Radio de `prompt` triee en Connu / Melange / Inconnu ; la radio d'un titre commence par ce titre."""
+    lead: list[dict] = []
+    out = await _radio_sorted(user, prompt, mode, budget, lead)
+    return (lead + [t for t in out if not lead or t["id"] != lead[0]["id"]])[:30]
+
+
+async def _radio_sorted(user: dict, prompt: str, mode: str, budget: float | None, lead: list[dict]) -> list[dict]:
     rng = random.Random()
     known = {musike.norm(n) for n in await _artist_weights(user["id"])}
     lb_mode = {"easy": "easy", "hard": "hard"}.get(mode, "medium")
@@ -589,8 +596,11 @@ async def radio_for(user: dict, prompt: str, mode: str, budget: float | None) ->
     if tracks is None:
         tracks = await radio(token, prompt, lb_mode, 45 if mode == "hard" else 30, budget=budget)
     seed = re.match(r"artist:\((.+)\)$", prompt.strip())
+    if prompt.startswith("track:") and tracks:
+        lead.append(tracks[0])
+        tracks = tracks[1:]
     if mode == "hard":
-        drop = known | ({musike.norm(seed.group(1))} if seed else set())
+        drop = known | ({musike.norm(seed.group(1))} if seed else set()) | (_artists_of(lead[0]) if lead else set())
         fresh = [t for t in tracks if not (_artists_of(t) & drop)]
         return fresh[:30] if len(fresh) >= 5 else tracks[:30]
     mine = [t for t in tracks if _artists_of(t) & known]

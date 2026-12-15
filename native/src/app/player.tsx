@@ -1,5 +1,5 @@
 // Lecteur plein ecran (modale) : pochette floutee en fond, grande pochette, titre, progression glissable,
-// commandes, raccourcis « Même son » / « Chemin vers… », et la file d'attente dans un panneau.
+// commandes, bouton « Radio » du titre (page de radio Connu / Melange / Inconnu), et la file d'attente dans un panneau.
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { openRadio } from '@/components/discovery';
 import { LikeButton } from '@/components/like-button';
 import { PlayerProgress } from '@/components/player-progress';
 import { PlayerQueue } from '@/components/player-queue';
@@ -157,25 +158,13 @@ export default function PlayerScreen() {
 
         {user && (
           <View style={styles.soundRow}>
+            {/* radio du titre : meme son et autour de l'artiste, en Connu / Melange / Inconnu */}
             <Pressable
               style={({ pressed }) => [styles.soundChip, pressed && styles.pressed]}
-              onPress={() =>
-                afterClose(() =>
-                  router.push({ pathname: '/sound/[id]', params: { id: current.id, title: current.title } }),
-                )
-              }
+              onPress={() => afterClose(() => openRadio(`track:${current.id}`, current.title, 'Radio du titre'))}
             >
-              <SymbolView name="waveform" tintColor={Colors.text} size={14} />
-              <Text style={styles.soundText}>Même son</Text>
-            </Pressable>
-            <Pressable
-              style={({ pressed }) => [styles.soundChip, pressed && styles.pressed]}
-              onPress={() =>
-                afterClose(() => router.push({ pathname: '/path', params: { from: current.id, title: current.title } }))
-              }
-            >
-              <SymbolView name="point.topleft.down.to.point.bottomright.curvepath" tintColor={Colors.text} size={14} />
-              <Text style={styles.soundText}>Chemin vers…</Text>
+              <SymbolView name="dot.radiowaves.left.and.right" tintColor={Colors.text} size={14} />
+              <Text style={styles.soundText}>Radio</Text>
             </Pressable>
           </View>
         )}
