@@ -2,7 +2,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { IconArt, InitialArt, LikedArt, MixArt } from '@/components/library-art';
 import { LIBRARY_ART, LibraryRow } from '@/components/library-row';
@@ -63,16 +63,12 @@ export default function LibraryTab() {
         />
       ) : (
         <>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.chipsBar}
-            contentContainerStyle={styles.chips}
-          >
+          {/* trois filtres : ils tiennent toujours sur une ligne, sans defilement (qui etirait les chips) */}
+          <View style={styles.chips}>
             {FILTERS.map((f) => (
               <Chip key={f.key} label={f.label} active={filter === f.key} onPress={() => setFilter(f.key)} />
             ))}
-          </ScrollView>
+          </View>
           {filter === 'playlists' ? (
             <Playlists inset={inset} />
           ) : filter === 'artists' ? (
@@ -254,8 +250,13 @@ function Albums({ inset }: { inset: number }) {
 
 const styles = StyleSheet.create({
   pressed: { opacity: 0.6 },
-  chipsBar: { flexGrow: 0 },
-  chips: { gap: Spacing.sm, paddingHorizontal: Spacing.lg, paddingBottom: Spacing.md },
+  chips: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.lg,
+    paddingBottom: Spacing.md,
+  },
   group: {
     color: Colors.text,
     ...Type.section,

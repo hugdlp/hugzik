@@ -1,10 +1,10 @@
 // Onglet Explorer : la carte des genres. Continents de genres, zoom aux doigts, brouillard sur ce que tu n'as pas
-// encore explore (un genre ouvert ou ecoute en sort), curseur des epoques qui fait naitre les genres et ouvre le mix de
-// l'annee ; la fiche d'un genre montre ses pays, chacun ouvre le mix de son pays.
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+// encore explore (un genre ouvert en sort), curseur des epoques qui fait naitre les genres, avec le bouton du mix de
+// l'annee ; la fiche d'un genre (fleche vers sa page) montre ses pays, chacun ouvre le mix de son pays.
+import { useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,7 +14,7 @@ import { titleCase } from '@/components/explore-ui';
 import { GenreMapView, NOW_YEAR, type GenreMapHandle } from '@/components/genre-map';
 import { EmptyState, Loading, useChromeInset } from '@/components/ui';
 import { Colors, Radius, Spacing, Type } from '@/constants/theme';
-import { genreMap, mapExplored, visitGenre, type GenreMap, type MapGenre } from '@/lib/brain';
+import { genreMap, mapExplored, type GenreMap, type MapGenre } from '@/lib/brain';
 import { useLibrary } from '@/lib/library';
 
 const FIRST_YEAR = 1900;
@@ -59,7 +59,6 @@ function MapScreen({
   bottom: number;
 }) {
   const map = useRef<GenreMapHandle>(null);
-  const qc = useQueryClient();
   const [selected, setSelected] = useState<MapGenre | null>(null);
   const [year, setYear] = useState(LAST_YEAR);
   const explored = useMemo(() => new Set(exploredList ?? []), [exploredList]);
@@ -69,10 +68,6 @@ function MapScreen({
   const go = (g: MapGenre) => {
     setSelected(g);
     map.current?.flyTo(g.m);
-  };
-
-  const discover = (g: MapGenre) => {
-    void visitGenre(g.m).then(() => qc.invalidateQueries({ queryKey: ['brain', 'map-me'] }));
   };
 
   return (
@@ -112,24 +107,16 @@ function MapScreen({
             explored={explored.has(selected.m)}
             onClose={() => setSelected(null)}
             onGo={go}
-            onListen={() => {
-              discover(selected);
-              openRadio(`tag:(${selected.n})`, titleCase(selected.n), 'Radio du genre');
-            }}
             onOpen={() => router.push({ pathname: '/genre/[mbid]', params: { mbid: selected.m } })}
             onCountry={(cc) => openRadio(`country:${cc}`, data.countries[cc] ?? cc, `Mix ${flag(cc)}`)}
           />
         ) : (
           <View style={styles.filters}>
-            <YearSlider value={year} onChange={setYear} />
-            <Pressable
-              onPress={() => openRadio(`year:${year}`, `Mix ${year}`, 'Mix de l’année')}
-              style={({ pressed }) => [styles.yearMix, pressed && styles.pressedBtn]}
-            >
-              <SymbolView name="play.fill" tintColor={Colors.text} size={13} />
-              <Text style={styles.yearMixText}>Mix de {year}</Text>
-              <Text style={styles.yearMixSub}>ce qui te plaît, et un peu d’ailleurs</Text>
-            </Pressable>
+            <YearSlider
+              value={year}
+              onChange={setYear}
+              onMix={() => openRadio(`year:${year}`, `Mix ${year}`, 'Mix de l’année')}
+            />
           </View>
         )}
       </View>
@@ -145,32 +132,10 @@ function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () 
   );
 }
 
-/** Curseur des epoques : les genres naissent a leur annee ; ▶ fait defiler le siecle. Tout a droite : toute la carte. */
-function YearSlider({ value, onChange }: { value: number; onChange: (y: number) => void }) {
+/** Curseur des epoques (les genres naissent a leur annee ; tout a droite : toute la carte) et bouton du mix de
+ * l'annee choisie. */
+function YearSlider({ value, onChange, onMix }: { value: number; onChange: (y: number) => void; onMix: () => void }) {
   const [w, setW] = useState(0);
-  // annee de depart du defilement (null : arrete)
-  const [playFrom, setPlayFrom] = useState<number | null>(null);
-  const playing = playFrom != null;
-
-  useEffect(() => {
-    if (playFrom == null) return;
-    let y = playFrom;
-    const id = setInterval(() => {
-      y += 1;
-      onChange(Math.min(y, LAST_YEAR));
-      if (y >= LAST_YEAR) setPlayFrom(null);
-    }, 70);
-    return () => clearInterval(id);
-  }, [playFrom, onChange]);
-
-  const stop = () => setPlayFrom(null);
-  const play = () => {
-    if (playing) return stop();
-    const y = value >= LAST_YEAR - 1 ? FIRST_YEAR : value;
-    onChange(y);
-    setPlayFrom(y);
-  };
-
   const at = (x: number) => {
     const y = Math.round(FIRST_YEAR + (Math.min(Math.max(x, 0), w) / Math.max(w, 1)) * (LAST_YEAR - FIRST_YEAR));
     onChange(Math.min(y, LAST_YEAR));
@@ -178,18 +143,12 @@ function YearSlider({ value, onChange }: { value: number; onChange: (y: number) 
   const drag = Gesture.Pan()
     .runOnJS(true)
     .minDistance(0)
-    .onBegin((e) => {
-      stop();
-      at(e.x);
-    })
+    .onBegin((e) => at(e.x))
     .onChange((e) => at(e.x));
 
   const pos = ((value - FIRST_YEAR) / (LAST_YEAR - FIRST_YEAR)) * w;
   return (
     <View style={styles.yearRow}>
-      <Pressable onPress={play} hitSlop={8} style={styles.playBtn}>
-        <SymbolView name={playing ? 'pause.fill' : 'play.fill'} tintColor={Colors.onAccent} size={14} />
-      </Pressable>
       <GestureDetector gesture={drag}>
         <View style={styles.track} onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}>
           <View style={styles.trackLine} />
@@ -197,7 +156,15 @@ function YearSlider({ value, onChange }: { value: number; onChange: (y: number) 
           <View style={[styles.knob, { left: pos - 9 }]} />
         </View>
       </GestureDetector>
-      <Text style={styles.yearText}>{value}</Text>
+      <Pressable
+        onPress={onMix}
+        hitSlop={8}
+        accessibilityLabel={`Mix ${value}`}
+        style={({ pressed }) => [styles.mixBtn, pressed && styles.pressedBtn]}
+      >
+        <SymbolView name="square.stack.fill" tintColor={Colors.onAccent} size={15} />
+        <Text style={styles.mixBtnText}>{value}</Text>
+      </Pressable>
     </View>
   );
 }
@@ -209,7 +176,6 @@ function GenreSheet({
   explored,
   onClose,
   onGo,
-  onListen,
   onOpen,
   onCountry,
 }: {
@@ -219,7 +185,6 @@ function GenreSheet({
   explored: boolean;
   onClose: () => void;
   onGo: (g: MapGenre) => void;
-  onListen: () => void;
   onOpen: () => void;
   onCountry: (cc: string) => void;
 }) {
@@ -241,6 +206,9 @@ function GenreSheet({
           </Text>
           {facts.length > 0 && <Text style={styles.sheetFacts}>{facts.join(' · ')}</Text>}
         </View>
+        <Pressable onPress={onOpen} hitSlop={10} accessibilityLabel="Ouvrir la page du genre" style={styles.openBtn}>
+          <SymbolView name="arrow.right" tintColor={Colors.onAccent} size={15} />
+        </Pressable>
         <Pressable onPress={onClose} hitSlop={12} style={styles.roundBtn}>
           <SymbolView name="xmark" tintColor={Colors.textSecondary} size={14} />
         </Pressable>
@@ -269,15 +237,6 @@ function GenreSheet({
           ))}
         </ScrollView>
       )}
-      <View style={styles.sheetActions}>
-        <Pressable onPress={onListen} style={({ pressed }) => [styles.primary, pressed && styles.pressedBtn]}>
-          <SymbolView name="play.fill" tintColor={Colors.onAccent} size={15} />
-          <Text style={styles.primaryText}>Écouter</Text>
-        </Pressable>
-        <Pressable onPress={onOpen} style={({ pressed }) => [styles.secondary, pressed && styles.pressedBtn]}>
-          <Text style={styles.secondaryText}>Ouvrir la page</Text>
-        </Pressable>
-      </View>
     </View>
   );
 }
@@ -303,20 +262,12 @@ const styles = StyleSheet.create({
   bottom: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   filters: {
     marginHorizontal: Spacing.md,
-    paddingVertical: Spacing.md,
+    paddingVertical: Spacing.sm,
     gap: Spacing.md,
     borderRadius: Radius.lg,
     backgroundColor: 'rgba(22, 22, 26, 0.92)',
   },
   yearRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, paddingHorizontal: Spacing.md },
-  playBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: Colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   track: { flex: 1, height: 32, justifyContent: 'center' },
   trackLine: { height: 4, borderRadius: 2, backgroundColor: Colors.surfaceHigher },
   trackFill: { position: 'absolute', left: 0, height: 4, borderRadius: 2, backgroundColor: Colors.accent },
@@ -327,7 +278,6 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     backgroundColor: Colors.text,
   },
-  yearText: { color: Colors.text, ...Type.caption, fontWeight: '700', width: 64, textAlign: 'right' },
   chips: { gap: Spacing.sm, paddingHorizontal: Spacing.md },
   chip: {
     paddingHorizontal: Spacing.md,
@@ -337,18 +287,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   chipOn: { backgroundColor: Colors.text },
-  yearMix: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    marginHorizontal: Spacing.md,
-    paddingHorizontal: Spacing.md,
-    height: 40,
-    borderRadius: Radius.pill,
-    backgroundColor: Colors.surfaceHigh,
-  },
-  yearMixText: { color: Colors.text, ...Type.caption, fontWeight: '800' },
-  yearMixSub: { flex: 1, color: Colors.textSecondary, ...Type.caption },
   country: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -364,7 +302,7 @@ const styles = StyleSheet.create({
   chipTextOn: { color: Colors.background },
   sheet: {
     marginHorizontal: Spacing.md,
-    paddingVertical: Spacing.lg,
+    paddingVertical: Spacing.md,
     gap: Spacing.md,
     borderRadius: Radius.lg,
     backgroundColor: 'rgba(22, 22, 26, 0.96)',
@@ -376,26 +314,23 @@ const styles = StyleSheet.create({
   sheetNew: { color: Colors.textMuted, ...Type.caption },
   sheetTitle: { color: Colors.text, ...Type.section },
   sheetFacts: { color: Colors.textSecondary, ...Type.caption },
-  sheetActions: { flexDirection: 'row', gap: Spacing.sm, paddingHorizontal: Spacing.lg },
-  primary: {
-    flex: 1,
-    height: 44,
+  pressedBtn: { opacity: 0.85 },
+  mixBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 36,
+    paddingHorizontal: Spacing.md,
     borderRadius: Radius.pill,
     backgroundColor: Colors.accent,
-    flexDirection: 'row',
-    gap: Spacing.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
-  primaryText: { color: Colors.onAccent, ...Type.headline },
-  secondary: {
-    flex: 1,
-    height: 44,
+  mixBtnText: { color: Colors.onAccent, ...Type.caption, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  openBtn: {
+    width: 34,
+    height: 34,
     borderRadius: Radius.pill,
-    backgroundColor: Colors.surfaceHigh,
+    backgroundColor: Colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  secondaryText: { color: Colors.text, ...Type.headline },
-  pressedBtn: { opacity: 0.85 },
 });
