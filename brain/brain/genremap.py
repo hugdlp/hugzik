@@ -220,6 +220,31 @@ def _spiral(members: list[str], weight: dict[str, float], spacing: float, rotate
     return pos
 
 
+def _trigrams(name: str) -> set[str]:
+    s = f"  {name.lower()} "
+    return {s[i:i + 3] for i in range(len(s) - 2)}
+
+
+def _name_clusters(ms: list[str], names: dict[str, str], size: int) -> list[list[str]]:
+    """Groupes d'environ `size` genres aux noms proches (trigrammes de lettres), toujours les memes."""
+    tri = {m: _trigrams(names[m]) for m in ms}
+    sim = lambda a, b: len(tri[a] & tri[b]) / (len(tri[a] | tri[b]) or 1)  # noqa: E731
+    k = max(2, len(ms) // size)
+    order = sorted(ms, key=lambda m: hashlib.md5(m.encode()).hexdigest())
+    centers = order[:k]
+    groups: list[list[str]] = []
+    for _ in range(6):
+        groups = [[] for _ in centers]
+        cap = int(len(ms) / k * 1.4) + 1  # pas de groupe geant
+        for m in sorted(ms, key=lambda m: -max(sim(m, c) for c in centers)):
+            for i in sorted(range(k), key=lambda i: -sim(m, centers[i])):
+                if len(groups[i]) < cap:
+                    groups[i].append(m)
+                    break
+        centers = [max(g, key=lambda a: sum(sim(a, b) for b in g)) if g else c for g, c in zip(groups, centers)]
+    return [g for g in groups if g]
+
+
 def layout_continent(members: list[str], root: str, genres: dict[str, dict], parents: dict[str, set[str]]):
     """Positions locales (autour de 0, 0) : chaque sous-famille en spirale autour de son genre parent."""
     inside = set(members)
@@ -280,7 +305,12 @@ def layout_continent(members: list[str], root: str, genres: dict[str, dict], par
                     islands[f"isle:{n}:{key}"] = ms
             inisle = {k for ms in islands.values() for k in ms}
             leaves = [k for k in leaves if k not in inisle]
-            branches += list(islands)
+        # encore beaucoup sans pays ni date (Hors-pistes) : ilots de noms qui se ressemblent (souvent la meme langue)
+        if len(leaves) > 40:
+            for i, ms in enumerate(_name_clusters(leaves, {k: genres[k]["name"] for k in leaves}, 30)):
+                islands[f"isle:{n}:nom{i}"] = ms
+            leaves = []
+        branches += list(islands)
         hole = 26.0 if n == root else 8.0
         # grappe des feuilles autour du parent
         sub = _spiral(leaves, {k: 1.0 for k in leaves}, 11.0, int(n[:6], 16) % 628 / 100)
@@ -301,6 +331,10 @@ def layout_continent(members: list[str], root: str, genres: dict[str, dict], par
             ang = a + part / 2 + (h - 0.5) * part * 0.35
             a += part
             dist = clump * 0.6 + 16.0 + 9.0 * math.sqrt(bw[k]) * (1 + 0.5 * h)
+            if k in islands:  # assez loin pour que les ilots voisins ne se touchent pas
+                isle_r = 11.0 * math.sqrt(bw[k]) + 10.0
+                ring = sum(11.0 * math.sqrt(len(islands[i])) + 18.0 for i in islands) / math.pi
+                dist = max(dist, clump + isle_r * 1.1, ring) * (1 + 0.2 * h)
             px, py = cx + dist * math.cos(ang), cy + dist * math.sin(ang)
             if k in islands:
                 ms = sorted(islands[k], key=lambda m: -links[m])
