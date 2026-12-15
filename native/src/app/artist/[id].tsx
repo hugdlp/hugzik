@@ -1,14 +1,14 @@
-// Page artiste : titres populaires, radio a curseur, albums, artistes similaires (YouTube Music + ListenBrainz).
+// Page artiste : titres populaires, radio (page de mix), albums, artistes similaires (YouTube Music + ListenBrainz).
 import { useQuery } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ArtistAlbumCard, ArtistCircle } from '@/components/artist-cards';
-import { DiscoverySlider, useRadio } from '@/components/discovery';
+import { openRadio } from '@/components/discovery';
 import { Shelf } from '@/components/shelf';
 import { TrackRow } from '@/components/track-row';
 import {
@@ -48,7 +48,6 @@ export default function ArtistScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { user } = useLibrary();
   const { playList, current } = usePlayer();
-  const radio = useRadio();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const bottom = useChromeInset();
@@ -89,7 +88,6 @@ export default function ArtistScreen() {
     setOpening(null);
   };
   const openAlbum = (albumId: string) => router.push({ pathname: '/album/[id]', params: { id: albumId } });
-  const radioBusy = !!radio.loading;
 
   return (
     <Screen top={false}>
@@ -113,19 +111,12 @@ export default function ArtistScreen() {
         <View style={styles.actions}>
           {user && (
             <Pressable
-              onPress={() => radio.start(artistPrompt(a.name))}
-              disabled={radioBusy}
+              onPress={() => openRadio(artistPrompt(a.name), a.name, 'Radio de l’artiste')}
               accessibilityLabel={`Radio de ${a.name}`}
               style={({ pressed }) => [styles.radioButton, pressed && styles.pressed]}
             >
-              {radioBusy ? (
-                <ActivityIndicator color={Colors.text} />
-              ) : (
-                <>
-                  <SymbolView name="dot.radiowaves.left.and.right" tintColor={Colors.text} size={16} />
-                  <Text style={styles.radioText}>Radio</Text>
-                </>
-              )}
+              <SymbolView name="dot.radiowaves.left.and.right" tintColor={Colors.text} size={16} />
+              <Text style={styles.radioText}>Radio</Text>
             </Pressable>
           )}
           {a.tracks.length > 1 && (
@@ -142,12 +133,6 @@ export default function ArtistScreen() {
             <ListPlayButton ids={a.tracks.map((t) => t.id)} onPlay={() => playList(a.tracks, 0)} />
           )}
         </View>
-        {user && (
-          <View style={styles.slider}>
-            <DiscoverySlider />
-          </View>
-        )}
-        {radio.error && <Text style={styles.error}>{radio.error}</Text>}
 
         {a.tracks.length > 0 && (
           <View style={styles.section}>

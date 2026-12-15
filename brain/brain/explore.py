@@ -13,6 +13,7 @@ import hashlib
 import logging
 import re
 import time
+import unicodedata
 from difflib import SequenceMatcher
 
 import httpx
@@ -64,6 +65,83 @@ async def genre_index() -> list[dict]:
                 return out
 
     return await cached("mb:genres", 30 * DAY, fetch)
+
+
+# ---------- recherche de genres : nom MusicBrainz, autres noms Wikidata, et quelques surnoms courants ----------
+
+# surnoms absents de Wikidata -> genres MusicBrainz
+NICKNAMES = {
+    "jfunk": ["future funk", "city pop"],
+    "japanfunk": ["future funk", "city pop"],
+    "japanesefunk": ["future funk", "city pop"],
+    "jpop": ["j-pop"],
+    "jrock": ["j-rock"],
+    "kpop": ["k-pop"],
+    "dnb": ["drum and bass"],
+    "lofi": ["lo-fi hip hop", "lo-fi"],
+    "rnb": ["r&b", "contemporary r&b"],
+}
+
+
+def _flat(s: str) -> str:
+    """« Drum ’n’ Bass » -> « drumnbass », « Électro » -> « electro » (les caracteres japonais restent)."""
+    s = unicodedata.normalize("NFKD", s.lower())
+    return "".join(c for c in s if c.isalnum() and not unicodedata.combining(c))
+
+
+async def genre_aliases() -> dict[str, list[str]]:
+    """mbid du genre -> ses noms Wikidata (anglais, francais, japonais, portugais, espagnol, allemand)."""
+
+    async def fetch():
+        rows = await sparql(
+            """SELECT ?mb ?label WHERE { ?item wdt:P8052 ?mb .
+                 { ?item rdfs:label ?label } UNION { ?item skos:altLabel ?label }
+                 FILTER(LANG(?label) IN ("en", "fr", "ja", "pt", "es", "de")) }""",
+            timeout=90,
+        )
+        out: dict[str, set[str]] = {}
+        for r in rows:
+            out.setdefault(r["mb"], set()).add(r["label"])
+        return {k: sorted(v) for k, v in out.items()}
+
+    return await cached("wd:genre-aliases", 30 * DAY, fetch)
+
+
+async def genre_search(q: str, limit: int = 6) -> list[dict]:
+    """Genres qui repondent a `q` : nom exact, autre nom exact, debut, puis contenu (le nom MusicBrainz d'abord)."""
+    want = _flat(q)
+    if len(want) < 2:
+        return []
+    index = await genre_index()
+    try:
+        aliases = await genre_aliases()
+    except Exception as e:  # Wikidata en panne : les noms MusicBrainz suffisent
+        log.warning("autres noms des genres : %s", e)
+        aliases = {}
+    nick = set(NICKNAMES.get(want, []))
+    scored = []
+    for g in index:
+        best, via = None, None
+        if g["name"] in nick:
+            best = 1
+        for name, main in [(g["name"], True), *((a, False) for a in aliases.get(g["mbid"], []))]:
+            f = _flat(name)
+            if not f:
+                continue
+            if f == want:
+                s = 0 if main else 1
+            elif f.startswith(want):
+                s = 2 if main else 3
+            elif len(want) >= 3 and want in f:
+                s = 4 if main else 5
+            else:
+                continue
+            if best is None or s < best:
+                best, via = s, None if main else name
+        if best is not None:
+            scored.append((best, len(g["name"]), g["name"], {"mbid": g["mbid"], "name": g["name"], "alias": via}))
+    scored.sort(key=lambda x: x[:3])
+    return [x[3] for x in scored[:limit]]
 
 
 _genre_names: dict[str, str] = {}
@@ -541,12 +619,11 @@ async def youtube_album(mbid: str) -> str | None:
     return best["id"]
 
 
-async def album_tracks(mbid: str) -> list[dict]:
-    """Les titres d'un album absent de YouTube Music en tant qu'album (singles, EP, sorties toutes fraiches) :
-    sa liste MusicBrainz, cherchee titre par titre sur YouTube (meme recherche stricte que les radios)."""
+async def album_tracklist(mbid: str, urgent: bool = True) -> list[dict]:
+    """Liste MusicBrainz d'un album (titre, credit, duree, mbid), sans recherche YouTube (gardee 30 jours)."""
 
     async def fetch():
-        data = await mb("/release", urgent=True, **{"release-group": mbid, "inc": "recordings+artist-credits", "limit": 5})
+        data = await mb("/release", urgent=urgent, **{"release-group": mbid, "inc": "recordings+artist-credits", "limit": 5})
         releases = data.get("releases") or []
         # la sortie la plus complete du groupe (edition numerique, deluxe...)
         rel = max(releases, key=lambda r: sum(len(m.get("tracks") or []) for m in r.get("media") or []), default=None)
@@ -559,7 +636,17 @@ async def album_tracks(mbid: str) -> list[dict]:
                 credit = "".join(c.get("name", "") + c.get("joinphrase", "") for c in t.get("artist-credit") or rec.get("artist-credit") or [])
                 items.append({"title": t.get("title") or rec.get("title", ""), "artist": credit,
                               "duration_ms": t.get("length") or rec.get("length"), "mbid": rec.get("id")})
-        return await musike.resolve_many(items[:40], 40)
+        return items
+
+    return await cached(f"album-tracklist:{mbid}", 30 * DAY, fetch)
+
+
+async def album_tracks(mbid: str) -> list[dict]:
+    """Les titres d'un album absent de YouTube Music en tant qu'album (singles, EP, sorties toutes fraiches) :
+    sa liste MusicBrainz, cherchee titre par titre sur YouTube (meme recherche stricte que les radios)."""
+
+    async def fetch():
+        return await musike.resolve_many((await album_tracklist(mbid))[:40], 40)
 
     return await cached(f"album-tracks:{mbid}", 7 * DAY, fetch)
 

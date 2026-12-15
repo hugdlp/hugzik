@@ -119,9 +119,23 @@ export type ForYou = {
 export type DiscoveryMode = 'easy' | 'medium' | 'hard';
 
 export const forYou = (refresh = false) => call<ForYou>(`/for-you${refresh ? '?refresh=true' : ''}`);
-export async function radio(prompt: string, mode: DiscoveryMode): Promise<Track[]> {
-  return (await call<{ tracks: Track[] }>(`/radio?prompt=${encodeURIComponent(prompt)}&mode=${mode}`)).tracks;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** La radio d'un artiste ou d'un genre, comme un mix a ouvrir (gardee 6 h par le cerveau). */
+export async function radioMix(prompt: string, mode: DiscoveryMode): Promise<Track[]> {
+  const path = `/radio/mix?prompt=${encodeURIComponent(prompt)}&mode=${mode}`;
+  // premiere ouverture : la radio se cherche (quelques secondes), on redemande
+  for (let i = 0; i < 20; i++) {
+    const r = await call<Building & { tracks: Track[] }>(path);
+    if (r.status === 'ready') return r.tracks;
+    if (r.status === 'error') throw new BrainError(503, 'radio indisponible, réessaie dans un moment');
+    await wait(3000);
+  }
+  throw new BrainError(504, 'la radio met trop de temps à se préparer');
 }
+/** Genres par nom ou autre nom (« DnB », « J-Funk »...) ; `alias` : le nom qui a repondu, s'il n'est pas le nom. */
+export const searchGenres = async (q: string) =>
+  (await call<{ genres: (GenreRef & { alias: string | null })[] }>(`/genres/search?q=${encodeURIComponent(q)}`)).genres;
 export async function similarArtists(name: string): Promise<{ name: string; mbid: string }[]> {
   return (
     await call<{ artists: { name: string; mbid: string }[] }>(`/similar-artists?name=${encodeURIComponent(name)}`)
@@ -206,7 +220,9 @@ export type Mix = {
   tracks: Track[];
   endsAt?: string;
   /** mix de l'accueil : sorte, artistes, photo de l'artiste en tete et des suivants (avant d'avoir les titres) */
-  kind?: 'daily' | 'artist' | 'genre';
+  kind?: 'daily' | 'artist' | 'genre' | 'personal';
+  /** mix personnalise : son onglet */
+  family?: MixFamily;
   artists?: string[];
   image?: string | null;
   covers?: string[];
@@ -222,6 +238,9 @@ export function daylist() {
 // ---------- accueil facon Spotify : tes gouts, Daily Mix, mix par artiste et par genre ----------
 
 export type TasteArtist = { name: string; artistId: string | null; thumb: string | null };
+/** Onglets des mix personnalises : que du connu, moitie-moitie, que de l'inconnu. */
+export type MixFamily = 'known' | 'mixed' | 'unknown';
+
 export type Home = Building & {
   /** peu d'ecoutes et moins de 3 artistes choisis : on propose l'ecran « Tes artistes » */
   needsTaste: boolean;
@@ -230,6 +249,7 @@ export type Home = Building & {
   dailyMixes?: Mix[];
   artistMixes?: Mix[];
   genreMixes?: Mix[];
+  personal?: Record<MixFamily, Mix[]>;
   artists?: TasteArtist[];
   /** sorties du mois : tes artistes, leurs proches, du neuf dans tes genres (en alternance) */
   releases?: (AlbumRef & { date?: string; type?: string })[];
@@ -244,6 +264,11 @@ export async function home(): Promise<Home> {
     dailyMixes: h.dailyMixes?.map(withoutTracks),
     artistMixes: h.artistMixes?.map(withoutTracks),
     genreMixes: h.genreMixes?.map(withoutTracks),
+    personal: h.personal && {
+      known: h.personal.known.map(withoutTracks),
+      mixed: h.personal.mixed.map(withoutTracks),
+      unknown: h.personal.unknown.map(withoutTracks),
+    },
   };
 }
 export const homeMix = (id: string) => call<Building & { mix?: Mix | null }>(`/home/mixes/${encodeURIComponent(id)}`);
@@ -256,8 +281,7 @@ export async function tasteSuggestions(seed: string | null, exclude: string[]): 
   return (await call<{ artists: TasteArtist[] }>(`/taste/suggestions?${q}`)).artists;
 }
 
-const isHomeMix = (id: string) => /^(daily|artist|genre)-/.test(id);
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const isHomeMix = (id: string) => /^(daily|artist|genre|p)-/.test(id);
 
 /** Un mix (ou la daylist) par son id, pour sa page. Les mix de l'accueil se construisent a l'ouverture. */
 export async function mixById(id: string): Promise<Mix | null> {

@@ -10,6 +10,7 @@
 // La playlist native ne porte qu'un debut de la file (meme ordre, memes index) : le titre en cours et les
 // NATIVE_AHEAD suivants, rallonges au fil de l'ecoute. Sur iOS chaque source ajoutee cree un AVPlayerItem qui charge
 // tout de suite son flux : une liste de 50 titres lancait 50 flux sur le Pi en meme temps que le premier titre.
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createAudioPlaylist, setAudioModeAsync, type AudioPlaylist } from 'expo-audio';
 import { createContext, useContext, useEffect, type ReactNode } from 'react';
 import { AppState, Platform } from 'react-native';
@@ -20,9 +21,12 @@ import { playback, usePlayback } from './playback';
 
 export { usePlayback, useProgress } from './playback';
 
+/** Ou on en etait : la file a partir du titre en cours, et la position dans ce titre. */
+export type SavedSession = { tracks: Track[]; position: number; savedAt: number };
+
 type PlayerActions = {
-  /** Joue `tracks[index]` puis la suite de la liste, et complete par la radio du titre. */
-  playList: (tracks: Track[], index: number) => void;
+  /** Joue `tracks[index]` puis la suite de la liste, et complete par la radio du titre. `startAt` : position (s). */
+  playList: (tracks: Track[], index: number, startAt?: number) => void;
   toggle: () => void;
   next: () => void;
   previous: () => void;
@@ -43,6 +47,10 @@ const EXTEND_FALLBACK_MS = 8000;
 const INTENT_HOLD_MS = 1500;
 // Releve de securite : rattrape ce qui n'envoie aucun evenement (pause de l'ecran verrouille, coupure reseau).
 const POLL_MS = 1000;
+// Reprise : la file et la position sont gardees sur le telephone (toutes les 10 s, a la pause, en quittant l'app).
+const SAVED_KEY = 'hugzik.savedSession';
+const SAVE_EVERY_MS = 10_000;
+const SAVED_TRACKS = 50;
 
 let sharedPlaylist: AudioPlaylist | null = null;
 function playlistInstance(): AudioPlaylist {
@@ -75,6 +83,10 @@ let lockKey = '';
 let lockScreenActive = false;
 /** file pour laquelle une radio est en route (une radio de l'ancienne file ne bloque pas celle de la nouvelle) */
 let refillingFor: Track[] | null = null;
+/** position a rejoindre des que le premier titre est charge (reprise) */
+let pendingSeek: number | null = null;
+let lastSave = 0;
+let savedPlaying = false;
 // ecoute en cours, pour l'historique : titre, debut, derniere position vue
 let session: { track: Track; index: number; startedAt: Date; lastTime: number } | null = null;
 
@@ -178,6 +190,19 @@ function sync() {
     extendNative(index + NATIVE_AHEAD);
   }
   if (session && session.index === index && position > 0) session.lastTime = position;
+  // reprise : on rejoint la position gardee une fois le titre charge
+  if (pendingSeek != null && index === 0 && finite(pl.duration) > 0) {
+    const at = pendingSeek;
+    pendingSeek = null;
+    void pl.seekTo(at);
+  }
+  // garde ou on en est : regulierement pendant l'ecoute, et des qu'on met en pause
+  const now = Date.now();
+  if ((sounding && now - lastSave > SAVE_EVERY_MS) || (savedPlaying && !wantsPlay)) {
+    lastSave = now;
+    saveSession(index, position);
+  }
+  savedPlaying = wantsPlay;
 
   const current = queue[index] ?? null;
   playback.set({
@@ -192,15 +217,33 @@ function sync() {
   syncLockScreen(current);
 }
 
+function saveSession(index: number, position: number) {
+  if (index < 0 || !queue[index] || pendingSeek != null) return;
+  const saved: SavedSession = { tracks: queue.slice(index, index + SAVED_TRACKS), position, savedAt: Date.now() };
+  void AsyncStorage.setItem(SAVED_KEY, JSON.stringify(saved)).catch(() => {});
+}
+
+/** La derniere ecoute gardee sur le telephone, ou null. */
+export async function loadSavedSession(): Promise<SavedSession | null> {
+  try {
+    const raw = await AsyncStorage.getItem(SAVED_KEY);
+    const s = raw ? (JSON.parse(raw) as SavedSession) : null;
+    return s?.tracks?.length ? s : null;
+  } catch {
+    return null;
+  }
+}
+
 function holdIntent() {
   wantsPlay = true;
   holdUntil = Date.now() + INTENT_HOLD_MS;
 }
 
 const actions: PlayerActions = {
-  playList(tracks, index) {
+  playList(tracks, index, startAt) {
     const q = tracks.slice(index);
     if (!q.length) return;
+    pendingSeek = startAt && startAt > 1 ? startAt : null;
     pl.pause();
     if (session) session.index = -1; // la file change : l'ancien index ne veut plus rien dire
     pl.clear();
@@ -283,6 +326,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const poll = setInterval(sync, POLL_MS);
     const app = AppState.addEventListener('change', (s) => {
       if (s === 'active') sync();
+      // l'app part en fond (ou va etre tuee) : on garde ou on en est
+      else if (nativeCount) saveSession(Math.min(pl.currentIndex, nativeCount - 1), finite(pl.currentTime));
     });
     sync();
     return () => {

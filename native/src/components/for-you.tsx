@@ -1,6 +1,7 @@
-// Accueil facon Spotify : raccourcis, ecoutes recentes, Daily Mix, daylist, mix par artiste, mix par genre, radios,
-// rayons ListenBrainz et tes artistes. Les cartes viennent de /brain/home (rapide) ; les titres d'un mix se
-// chargent a son ouverture. Peu d'historique : on propose (une fois d'office) de choisir ses artistes.
+// Accueil en trois blocs : reprendre la ou on en etait, une vibe connue tout de suite (sans reflechir), et du neuf
+// (sorties, decouvertes). Les cartes viennent de /brain/home (rapide) ; les titres d'un mix se chargent a son
+// ouverture. Tous les mix (par artiste, par genre, Connu / Melange / Inconnu) sont dans Rechercher.
+// Peu d'historique : on propose (une fois d'office) de choisir ses artistes.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useQuery } from '@tanstack/react-query';
 import { Image } from 'expo-image';
@@ -10,28 +11,26 @@ import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { ArtistBubble, TrackCard } from '@/components/cards';
-import { DaylistCard, QuickTiles } from '@/components/home-quick';
-import { RadioStations } from '@/components/home-radio';
-import { RecordTile } from '@/components/rym';
+import { TrackCard } from '@/components/cards';
+import { QuickTiles } from '@/components/home-quick';
 import { MixCard } from '@/components/mix-card';
+import { RecordTile } from '@/components/rym';
 import { Shelf } from '@/components/shelf';
 import { useChromeInset } from '@/components/ui';
 import { Colors, Radius, Spacing, tintGradient, Type } from '@/constants/theme';
-import { daylist, forYou, home, recentTracks, type Mix, type TasteArtist } from '@/lib/brain';
-import { openArtistByName } from '@/lib/navigation';
-import { usePlayer } from '@/lib/player';
+import { artistLine, cover, formatTime } from '@/lib/api';
+import { daylist, home, recentTracks, type TasteArtist } from '@/lib/brain';
+import { loadSavedSession, usePlayer, type SavedSession } from '@/lib/player';
 
 const TASTE_ASKED = 'hugzik.tasteAsked';
 
-function MixShelf({ title, subtitle, mixes }: { title: string; subtitle?: string; mixes?: Mix[] }) {
-  if (!mixes?.length) return null;
+/** Grand titre d'un des trois blocs de l'accueil. */
+function Block({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <Shelf title={title} subtitle={subtitle}>
-      {mixes.map((m) => (
-        <MixCard key={m.id} mix={m} />
-      ))}
-    </Shelf>
+    <View style={styles.block}>
+      <Text style={styles.blockTitle}>{title}</Text>
+      {children}
+    </View>
   );
 }
 
@@ -71,11 +70,40 @@ function TasteCard({ artists }: { artists: TasteArtist[] }) {
   );
 }
 
+/** Reprendre la derniere ecoute (file et position gardees sur le telephone), tant que rien n'est charge. */
+function ResumeCard({ saved }: { saved: SavedSession }) {
+  const { playList } = usePlayer();
+  const t = saved.tracks[0];
+  const more = saved.tracks.length - 1;
+  return (
+    <Pressable
+      onPress={() => playList(saved.tracks, 0, saved.position)}
+      accessibilityLabel={`Reprendre ${t.title}`}
+      style={({ pressed }) => [styles.resume, pressed && styles.pressed]}
+    >
+      <Image source={cover(t)} style={styles.resumeCover} contentFit="cover" transition={150} />
+      <View style={styles.flex}>
+        <Text style={styles.resumeKicker}>
+          Reprendre à {formatTime(saved.position)}
+          {more > 0 ? ` · ${more} ${more > 1 ? 'titres' : 'titre'} ensuite` : ''}
+        </Text>
+        <Text numberOfLines={1} style={styles.resumeTitle}>
+          {t.title}
+        </Text>
+        <Text numberOfLines={1} style={styles.resumeArtist}>
+          {artistLine(t)}
+        </Text>
+      </View>
+      <View style={styles.resumePlay}>
+        <SymbolView name="play.fill" tintColor={Colors.onAccent} size={18} />
+      </View>
+    </Pressable>
+  );
+}
+
 /** `header` : en-tete et lueur, rendus dans le defilement (ils montent avec le contenu). */
 export function ForYou({ header }: { header?: ReactNode }) {
-  const q = useQuery({ queryKey: ['brain', 'for-you'], queryFn: () => forYou(), staleTime: 10 * 60_000 });
   const [refreshing, setRefreshing] = useState(false);
-  const [opening, setOpening] = useState<string | null>(null);
   const { playList, current } = usePlayer();
   const bottom = useChromeInset();
   // cartes de l'accueil : construites en fond par le cerveau la premiere fois, on redemande tant que ca chauffe
@@ -93,10 +121,12 @@ export function ForYou({ header }: { header?: ReactNode }) {
   });
   // meme cle que l'ecran « Écoutés récemment »
   const recentQ = useQuery({ queryKey: ['brain', 'recent'], queryFn: recentTracks, staleTime: 5 * 60_000 });
+  // relue a chaque retour sur l'accueil (la reprise change a chaque ecoute)
+  const savedQ = useQuery({ queryKey: ['saved-session'], queryFn: loadSavedSession, staleTime: 0 });
   const h = homeQ.data;
   const day = dayQ.data?.daylist;
   const recent = recentQ.data ?? [];
-  const lbUser = q.data?.listenbrainz;
+  const saved = current ? null : savedQ.data;
 
   // premiere fois sans gouts ni historique : l'ecran des artistes s'ouvre une fois tout seul, comme sur Spotify
   const needsTaste = !!h?.needsTaste;
@@ -112,27 +142,15 @@ export function ForYou({ header }: { header?: ReactNode }) {
   const refresh = async () => {
     setRefreshing(true);
     try {
-      await forYou(true);
-      await Promise.all([q.refetch(), homeQ.refetch(), dayQ.refetch(), recentQ.refetch()]);
+      await Promise.all([homeQ.refetch(), dayQ.refetch(), recentQ.refetch(), savedQ.refetch()]);
     } finally {
       setRefreshing(false);
     }
   };
 
-  const openArtist = async (a: TasteArtist) => {
-    if (a.artistId) {
-      router.push({ pathname: '/artist/[id]', params: { id: a.artistId } });
-      return;
-    }
-    setOpening(a.name);
-    await openArtistByName(a.name);
-    setOpening(null);
-  };
-
-  const quickMixes = [...(h?.dailyMixes ?? []), ...(h?.artistMixes ?? [])];
-  const artists = h?.artists?.length
-    ? h.artists
-    : (q.data?.artists ?? []).map((a): TasteArtist => ({ name: a.name, artistId: null, thumb: null }));
+  // tout de suite : tes mix « Connu » puis tes Daily Mix, en tuiles
+  const quickMixes = [...(h?.personal?.known ?? []), ...(h?.dailyMixes ?? [])];
+  const unknown = h?.personal?.unknown ?? [];
 
   return (
     <ScrollView
@@ -143,9 +161,6 @@ export function ForYou({ header }: { header?: ReactNode }) {
       {header}
 
       {needsTaste && <TasteCard artists={h?.artists ?? []} />}
-
-      <QuickTiles daylist={day} mixes={quickMixes} recent={recent} />
-
       {h?.status === 'building' && (
         <View style={styles.building}>
           <ActivityIndicator color={Colors.textSecondary} />
@@ -156,75 +171,49 @@ export function ForYou({ header }: { header?: ReactNode }) {
         <Text style={[styles.error, styles.pad]}>Accueil indisponible, tire pour réessayer.</Text>
       )}
 
-      {recent.length > 0 && (
-        <Shelf
-          title="Écoutés récemment"
-          action={
-            <Pressable onPress={() => router.push('/recent')} hitSlop={8}>
-              <Text style={styles.more}>Tout afficher</Text>
-            </Pressable>
-          }
-        >
-          {recent.slice(0, 15).map((t, i) => (
-            <TrackCard key={t.id} track={t} active={t.id === current?.id} onPress={() => playList(recent, i)} />
-          ))}
-        </Shelf>
+      {(saved || recent.length > 0) && (
+        <Block title="Reprendre">
+          {saved && <ResumeCard saved={saved} />}
+          {recent.length > 0 && (
+            <Shelf
+              tight={!saved}
+              title="Écoutés récemment"
+              action={
+                <Pressable onPress={() => router.push('/recent')} hitSlop={8}>
+                  <Text style={styles.more}>Tout afficher</Text>
+                </Pressable>
+              }
+            >
+              {recent.slice(0, 15).map((t, i) => (
+                <TrackCard key={t.id} track={t} active={t.id === current?.id} onPress={() => playList(recent, i)} />
+              ))}
+            </Shelf>
+          )}
+        </Block>
       )}
 
-      <MixShelf
-        title="Tes Daily Mix"
-        subtitle="Tes artistes groupés par genre, et un peu de neuf"
-        mixes={h?.dailyMixes}
-      />
+      <Block title="Tout de suite">
+        <QuickTiles daylist={day} mixes={quickMixes} recent={[]} />
+      </Block>
 
-      {day && <DaylistCard day={day} />}
-
-      {!!h?.releases?.length && (
-        <Shelf title="Sorties récentes" subtitle="Tes artistes, leurs proches et du neuf dans tes genres">
-          {h.releases.map((a) => (
-            <RecordTile key={a.mbid} album={a} width={150} />
-          ))}
-        </Shelf>
+      {(!!h?.releases?.length || unknown.length > 0) && (
+        <Block title="Du neuf pour toi">
+          {!!h?.releases?.length && (
+            <Shelf tight title="Sorties récentes" subtitle="Tes artistes, leurs proches et du neuf dans tes genres">
+              {h.releases.map((a) => (
+                <RecordTile key={a.mbid} album={a} width={150} />
+              ))}
+            </Shelf>
+          )}
+          {unknown.length > 0 && (
+            <Shelf tight={!h?.releases?.length} title="À découvrir" subtitle="Que des artistes que tu n’écoutes pas">
+              {unknown.map((m) => (
+                <MixCard key={m.id} mix={m} />
+              ))}
+            </Shelf>
+          )}
+        </Block>
       )}
-
-      <MixShelf
-        title="Mix par artiste"
-        subtitle="Un artiste que tu écoutes et ceux qui lui ressemblent"
-        mixes={h?.artistMixes}
-      />
-      <MixShelf title="Mix par genre" subtitle="Les genres qui reviennent dans tes écoutes" mixes={h?.genreMixes} />
-
-      <RadioStations lbUser={lbUser} artists={artists.map((a) => a.name)} hasRecs={!!q.data?.sections.length} />
-
-      {q.data?.sections.map((s) => (
-        <Shelf key={s.id} title={s.title} subtitle={s.subtitle}>
-          {s.tracks.map((t, i) => (
-            <TrackCard key={t.id} track={t} active={t.id === current?.id} onPress={() => playList(s.tracks, i)} />
-          ))}
-        </Shelf>
-      ))}
-
-      {artists.length > 0 && (
-        <Shelf
-          title="Tes artistes"
-          action={
-            <Pressable onPress={() => router.push('/taste')} hitSlop={8}>
-              <Text style={styles.more}>Modifier</Text>
-            </Pressable>
-          }
-        >
-          {artists.map((a) => (
-            <ArtistBubble
-              key={a.name}
-              name={a.name}
-              image={a.thumb ?? undefined}
-              loading={opening === a.name}
-              onPress={() => void openArtist(a)}
-            />
-          ))}
-        </Shelf>
-      )}
-      {q.isError && <Text style={[styles.error, styles.pad]}>Pour toi indisponible : {String(q.error.message)}</Text>}
     </ScrollView>
   );
 }
@@ -232,6 +221,8 @@ export function ForYou({ header }: { header?: ReactNode }) {
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   pressed: { opacity: 0.85, transform: [{ scale: 0.98 }] },
+  block: { marginTop: Spacing.xxl },
+  blockTitle: { color: Colors.text, ...Type.title, paddingHorizontal: Spacing.lg, marginBottom: Spacing.md },
   building: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -257,4 +248,26 @@ const styles = StyleSheet.create({
   tasteText: { color: Colors.textSecondary, ...Type.caption, lineHeight: 18, marginTop: 4 },
   faces: { flexDirection: 'row' },
   face: { width: 40, height: 40, borderRadius: 20, borderWidth: 2, borderColor: Colors.background },
+  resume: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    marginHorizontal: Spacing.lg,
+    padding: Spacing.sm,
+    paddingRight: Spacing.md,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.surfaceHigh,
+  },
+  resumeCover: { width: 64, height: 64, borderRadius: Radius.sm, backgroundColor: Colors.surface },
+  resumeKicker: { color: Colors.accent, ...Type.caption, fontWeight: '700' },
+  resumeTitle: { color: Colors.text, ...Type.body, fontWeight: '700', marginTop: 2 },
+  resumeArtist: { color: Colors.textSecondary, ...Type.caption },
+  resumePlay: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: Colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

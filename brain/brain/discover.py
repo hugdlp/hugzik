@@ -49,17 +49,26 @@ def _jspf_items(tracks: list[dict]) -> list[dict]:
 
 async def _lb_get(path: str, token: str | None = None, **params) -> dict | None:
     headers = {"authorization": f"Token {token}"} if token else {}
-    try:
-        r = await client.get(f"{API}{path}", params=params, headers=headers, timeout=30)
-    except httpx.HTTPError as e:
-        log.warning("LB %s : %s", path, e)
-        return None
+    for attempt in range(3):
+        try:
+            r = await client.get(f"{API}{path}", params=params, headers=headers, timeout=30)
+        except httpx.HTTPError as e:
+            log.warning("LB %s : %s", path, e)
+            return None
+        # trop de requetes (plusieurs mix construits a la fois) : LB dit combien attendre
+        if r.status_code != 429 or attempt == 2:
+            break
+        await asyncio.sleep(min(int(r.headers.get("x-ratelimit-reset-in", "5") or 5), 15) + 1)
     if r.status_code == 204 or r.status_code == 404:
         return None
     if r.status_code != 200:
         log.warning("LB %s -> %s %s", path, r.status_code, r.text[:200])
         return None
-    return r.json()
+    try:
+        return r.json()
+    except ValueError:  # 200 au corps vide ou tronque (vu sur lb-radio) : traite comme une panne passagere
+        log.warning("LB %s -> reponse illisible %r", path, r.text[:120])
+        return None
 
 
 async def _mix_sections(lb_user: str, token: str) -> list[dict]:

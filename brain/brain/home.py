@@ -17,7 +17,7 @@ import re
 import time
 from datetime import date
 
-from . import musike
+from . import musike, personal
 from .db import pool
 from .discover import radio
 from .mixes import (
@@ -398,15 +398,19 @@ async def _build_home(user: dict) -> dict:
         for name, sim in zip(favourites, similar) if isinstance(sim, list)
         for a in sim if a.get("mbid") and a["mbid"] not in mine_ids
     }
-    releases = await _new_releases(mine_ids, close_ids, [t for t, _ in sorted(share.items(), key=lambda kv: -kv[1])])
+    ranked_genres = [t for t, _ in sorted(share.items(), key=lambda kv: -kv[1])]
+    releases = await _new_releases(mine_ids, close_ids, ranked_genres)
+    # mix personnalises (Connu / Melange / Inconnu) : seulement ceux qui auront de quoi se remplir
+    perso = await personal.cards(user, [n for n, _ in top], ranked_genres, releases)
+    perso_list = [m for fam in perso.values() for m in fam]
 
     # photos : l'artiste en tete de chaque carte, et la rangee « Tes artistes »
-    leads = {m["artists"][0] for m in dailies + artist_mixes + genre_mixes if m["artists"]}
+    leads = {m["artists"][0] for m in dailies + artist_mixes + genre_mixes + perso_list if m["artists"]}
     mine_cards = {musike.norm(a["name"]): a for a in await taste(user["id"])}
     names = list(dict.fromkeys([*leads, *favourites, *[n for n, _ in top[:12]]]))
     cards = {musike.norm(c["name"]): c for c in await artist_cards([n for n in names if musike.norm(n) not in mine_cards])}
     cards |= mine_cards
-    for m in dailies + artist_mixes + genre_mixes:
+    for m in dailies + artist_mixes + genre_mixes + [x for x in perso_list if "image" not in x]:
         lead = cards.get(musike.norm(m["artists"][0])) if m["artists"] else None
         m["image"] = (lead or {}).get("thumb")
         m["covers"] = [c["thumb"] for c in (cards.get(musike.norm(n)) for n in m["artists"][:4]) if c and c.get("thumb")]
@@ -416,6 +420,7 @@ async def _build_home(user: dict) -> dict:
         "dailyMixes": dailies,
         "artistMixes": artist_mixes,
         "genreMixes": genre_mixes,
+        "personal": perso,
         "artists": artists,
         "releases": releases,
     }
@@ -439,7 +444,7 @@ async def _prewarm(user: dict, home_data: dict) -> None:
 
 
 async def _prewarm_all(user: dict, home_data: dict) -> None:
-    for m in home_data["dailyMixes"] + home_data["artistMixes"] + home_data["genreMixes"]:
+    for m in _all_mixes(home_data):
         key = _mix_key(user["id"], home_data["builtAt"], m["id"])
         if await peek(key):
             continue
@@ -456,8 +461,9 @@ async def home(user: dict) -> dict:
     base["needsTaste"] = base["taste"] < TASTE_MIN and base["history"] < 50
     if hit:
         data, age = hit
-        if age >= HOME_TTL:
-            build(key, lambda: build_home(user))  # perime : servi tout de suite, refait en fond
+        if age >= HOME_TTL or "personal" not in data:
+            # perime (ou d'un format plus ancien) : servi tout de suite, refait en fond
+            build(key, lambda: build_home(user))
         t = asyncio.create_task(_prewarm(user, data))
         _background.add(t)  # asyncio ne garde qu'une reference faible aux taches
         t.add_done_callback(_background.discard)
@@ -484,7 +490,14 @@ def _mix_key(user_id: int, built_at: int, mix_id: str) -> str:
     return f"home-mix:{user_id}:{built_at}:{mix_id}"
 
 
+def _all_mixes(data: dict) -> list[dict]:
+    perso = [m for fam in (data.get("personal") or {}).values() for m in fam]
+    return data["dailyMixes"] + data["artistMixes"] + data["genreMixes"] + perso
+
+
 async def build_mix(user: dict, m: dict) -> dict:
+    if m["kind"] == "personal":
+        return {**m, **await personal.build(user, m)}
     rng = random.Random(f"{user['id']}:{m['id']}:{date.today()}")
     token = await _lb_token(user)
     weights = await _artist_weights(user["id"])
@@ -524,7 +537,7 @@ async def mix(user: dict, mix_id: str) -> dict:
     data = await home(user)
     if data.get("status") != "ready":
         return {"status": data.get("status", "building")}
-    m = next((x for x in data["dailyMixes"] + data["artistMixes"] + data["genreMixes"] if x["id"] == mix_id), None)
+    m = next((x for x in _all_mixes(data) if x["id"] == mix_id), None)
     if not m:
         # carte d'un accueil precedent (gouts changes, accueil refait) : le dernier mix construit sous ce nom
         async with pool.connection() as conn:
@@ -537,13 +550,17 @@ async def mix(user: dict, mix_id: str) -> dict:
         return {"status": "ready", "mix": row["payload"] if row else None}
     key = _mix_key(user["id"], data["builtAt"], mix_id)
     hit = await peek(key)
-    if hit:
+    # un mix personnalise garde vide (avant que les mix vides ne soient plus gardes) se refait
+    if hit and (hit[0].get("tracks") or m["kind"] != "personal"):
         return {"status": "ready", "mix": hit[0]}
     task = build(key, lambda: build_mix(user, m))
     try:
         result = await asyncio.wait_for(asyncio.shield(task), timeout=FIRST_WAIT)
     except asyncio.TimeoutError:
         return {"status": "building", "mix": {**m, "tracks": []}}
+    except Exception as e:  # mix vide ou source en panne : rien n'est garde, la prochaine ouverture reessaie
+        log.warning("mix %s : %s", mix_id, e)
+        return {"status": "error"}
     return {"status": "ready", "mix": result}
 
 
@@ -565,7 +582,7 @@ async def radio_for(user: dict, prompt: str, mode: str, budget: float | None) ->
     known = {musike.norm(n) for n in await _artist_weights(user["id"])}
     lb_mode = {"easy": "easy", "hard": "hard"}.get(mode, "medium")
     # Inconnu jette des titres : on en demande plus
-    tracks = await radio(user["lb_token"], prompt, lb_mode, 45 if mode == "hard" else 30, budget=budget)
+    tracks = await radio(await _lb_token(user), prompt, lb_mode, 45 if mode == "hard" else 30, budget=budget)
     seed = re.match(r"artist:\((.+)\)$", prompt.strip())
     if mode == "hard":
         drop = known | ({musike.norm(seed.group(1))} if seed else set())
@@ -589,3 +606,27 @@ async def radio_for(user: dict, prompt: str, mode: str, budget: float | None) ->
         return out[:30]
     rng.shuffle(mine)
     return _interleave(mine, other, 30) if mine else tracks[:30]
+
+
+# ---------- radio a la demande (artiste, genre) : un mix qu'on ouvre, garde 6 h ----------
+
+RADIO_TTL = 6 * 3600
+RADIO_MIN_TRACKS = 10  # en dessous, la radio a echoue en route (ListenBrainz indisponible) : on reessaiera
+
+
+async def radio_mix(user: dict, prompt: str, mode: str) -> dict:
+    """{status, tracks} : la radio de `prompt` dans le mode demande. Rouvrir la page redonne la meme liste."""
+    key = f"radio-mix:{user['id']}:{mode}:{prompt}"
+    hit = await peek(key)
+    if hit and hit[1] < RADIO_TTL and len(hit[0]) >= RADIO_MIN_TRACKS:
+        return {"status": "ready", "tracks": hit[0]}
+    task = build(key, lambda: radio_for(user, prompt, mode, None))
+    try:
+        tracks = await asyncio.wait_for(asyncio.shield(task), timeout=FIRST_WAIT)
+    except asyncio.TimeoutError:
+        return {"status": "building", "tracks": []}
+    except Exception as e:
+        log.warning("radio %s : %s", prompt, e)
+        return {"status": "error", "tracks": []}
+    # rien trouve (ListenBrainz en panne ou limite) : erreur, la page propose de reessayer
+    return {"status": "ready" if len(tracks) >= RADIO_MIN_TRACKS else "error", "tracks": tracks}

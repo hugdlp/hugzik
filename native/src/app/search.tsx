@@ -1,17 +1,18 @@
-// Onglet Rechercher : champ blanc fixe en haut ; vide = « Parcourir tout » (genres), sinon titres et artistes.
+// Onglet Rechercher : champ blanc fixe en haut ; vide = tous les mix (personnalises, par artiste, par genre), sinon
+// genres (par nom ou autre nom : « DnB », « J-Funk »), artistes et titres.
 import { useQuery } from '@tanstack/react-query';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
-import { GenreGrid } from '@/components/search-browse';
+import { MixSections } from '@/components/mix-sections';
+import { GenreChips } from '@/components/rym';
 import { ArtistShelf, BestResult } from '@/components/search-results';
-import { router } from 'expo-router';
 import { TrackRow } from '@/components/track-row';
 import { EmptyState, Loading, Screen, SectionHeader, TabHeader, useChromeInset } from '@/components/ui';
 import { Colors, Radius, Spacing, Type } from '@/constants/theme';
 import { searchArtists, searchTracks, type Track } from '@/lib/api';
-import { genres } from '@/lib/brain';
+import { searchGenres } from '@/lib/brain';
 import { useLibrary } from '@/lib/library';
 import { usePlayer } from '@/lib/player';
 
@@ -47,22 +48,14 @@ export default function SearchScreen() {
   // un titre de la recherche lance ce titre puis sa radio (pas le reste des resultats)
   const play = (t: Track) => playList([t], 0);
 
-  // genres MusicBrainz (meme cache que l'onglet Explorer) : une tuile ouvre la page du genre
-  const allGenres = useQuery({
-    queryKey: ['brain', 'genres'],
-    queryFn: genres,
-    staleTime: 24 * 3600_000,
-    enabled: !!user,
+  // genres MusicBrainz par nom ou autre nom (Wikidata) : en tete des resultats, ils ouvrent la page du genre
+  const genreHits = useQuery({
+    queryKey: ['brain', 'genre-search', q],
+    queryFn: () => searchGenres(q),
+    enabled: q.length >= 2 && !!user,
+    staleTime: 3600_000,
   });
-  const pickGenre = async (genre: string) => {
-    // « neo-soul » / « neo soul » : MusicBrainz n'ecrit pas toujours les tirets comme nos tuiles
-    const flat = (n: string) => n.toLowerCase().replace(/[\s-]+/g, '');
-    // liste pas encore arrivee : on l'attend plutot que de lancer une recherche de texte
-    const list = allGenres.data ?? (user ? (await allGenres.refetch()).data : undefined);
-    const g = list?.genres.find((x) => flat(x.name) === flat(genre));
-    if (g) router.push({ pathname: '/genre/[mbid]', params: { mbid: g.mbid } });
-    else setText(genre);
-  };
+  const genreList = genreHits.data ?? [];
 
   const artistList = (artists.data ?? []).slice(0, 8);
   const best = artistList[0];
@@ -75,10 +68,7 @@ export default function SearchScreen() {
         keyboardDismissMode="on-drag"
         contentContainerStyle={{ paddingBottom: bottom }}
       >
-        <View style={styles.browseHead}>
-          <SectionHeader title="Parcourir tout" />
-        </View>
-        <GenreGrid onPick={(g) => void pickGenre(g)} />
+        {user ? <MixSections /> : null}
       </ScrollView>
     ) : search.isFetching && !search.data ? (
       <Loading />
@@ -92,8 +82,13 @@ export default function SearchScreen() {
         keyboardDismissMode="on-drag"
         contentContainerStyle={{ paddingBottom: bottom }}
         ListHeaderComponent={
-          tracks.length || best ? (
+          tracks.length || best || genreList.length ? (
             <View>
+              {genreList.length ? (
+                <View style={styles.genres}>
+                  <GenreChips label="Genres" genres={genreList} />
+                </View>
+              ) : null}
               <BestResult artist={best} track={best ? undefined : tracks[0]} onPlay={play} />
               <ArtistShelf artists={artistList.slice(1)} />
               {tracks.length ? (
@@ -108,7 +103,7 @@ export default function SearchScreen() {
           <TrackRow track={item} active={item.id === current?.id} showDuration onPress={() => play(item)} />
         )}
         ListEmptyComponent={
-          best ? undefined : (
+          best || genreList.length ? undefined : (
             <EmptyState icon="magnifyingglass" title="Aucun résultat" text={`Rien trouvé pour « ${q} ».`} />
           )
         }
@@ -156,6 +151,6 @@ const styles = StyleSheet.create({
   },
   input: { flex: 1, height: FIELD, color: Colors.background, ...Type.body, fontWeight: '600' },
   body: { flex: 1 },
-  browseHead: { marginTop: Spacing.md },
+  genres: { marginBottom: Spacing.md },
   tracksHead: { marginTop: Spacing.xxl, marginBottom: -Spacing.sm },
 });

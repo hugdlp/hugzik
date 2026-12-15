@@ -8,7 +8,7 @@ import { ArtistBubble } from '@/components/cards';
 import { titleCase } from '@/components/explore-ui';
 import { GenreChips, RecordTile } from '@/components/rym';
 import { Shelf } from '@/components/shelf';
-import { useRadio } from '@/components/discovery';
+import { openRadio } from '@/components/discovery';
 import { Chip, EmptyState, HeroHeader, Loading, PlayButton, Screen, TopBar, useChromeInset } from '@/components/ui';
 import { Colors, Radius, Spacing, Type, tileColor } from '@/constants/theme';
 import { genrePage, type AlbumRef } from '@/lib/brain';
@@ -33,7 +33,6 @@ export default function GenreScreen() {
   const [opening, setOpening] = useState<string | null>(null);
   const [more, setMore] = useState(false);
   const bottom = useChromeInset();
-  const radio = useRadio();
   const { user } = useLibrary();
   const g = q.data;
 
@@ -93,14 +92,9 @@ export default function GenreScreen() {
             <View style={styles.flex} />
           )}
           {user?.listenbrainz ? (
-            <PlayButton
-              label="Radio du genre"
-              loading={radio.loading === `tag:(${g.name})`}
-              onPress={() => void radio.start(`tag:(${g.name})`)}
-            />
+            <PlayButton label="Radio du genre" onPress={() => openRadio(`tag:(${g.name})`, g.name, 'Radio du genre')} />
           ) : null}
         </HeroHeader>
-        {radio.error ? <Text style={styles.hint}>{radio.error}</Text> : null}
         {g.status === 'building' ? <Text style={styles.hint}>On complète la page (MusicBrainz, Wikidata)…</Text> : null}
 
         {(g.parents.length > 0 || g.children.length > 0) && (

@@ -10,14 +10,17 @@ export function Shelf({
   subtitle,
   children,
   action,
+  tight,
 }: {
   title: string;
   subtitle?: string;
   children: ReactNode;
   action?: ReactNode;
+  /** premier element d'un bloc deja titre : moins d'espace au-dessus */
+  tight?: boolean;
 }) {
   return (
-    <View style={styles.wrap}>
+    <View style={tight ? styles.tight : styles.wrap}>
       <SectionHeader title={title} subtitle={subtitle} action={action} />
       <ScrollView
         horizontal
@@ -33,5 +36,6 @@ export function Shelf({
 
 const styles = StyleSheet.create({
   wrap: { marginTop: Spacing.xxl },
+  tight: { marginTop: Spacing.xs },
   row: { paddingHorizontal: Spacing.lg, gap: Spacing.lg },
 });

@@ -1,11 +1,12 @@
-// Curseur de decouverte (que du connu -> que de l'inconnu) et lancement des radios ListenBrainz.
+// Curseur de decouverte (que du connu -> que de l'inconnu) et ouverture des radios d'artiste ou de genre (une page
+// de mix, comme une playlist : on voit les titres avant de lancer).
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { router } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Colors, Radius, Spacing, Type } from '@/constants/theme';
-import { radio, type DiscoveryMode } from '@/lib/brain';
-import { usePlayer } from '@/lib/player';
+import type { DiscoveryMode } from '@/lib/brain';
 
 const KEY = 'hugzik.discoveryMode';
 const MODES: { mode: DiscoveryMode; label: string }[] = [
@@ -57,29 +58,9 @@ export function DiscoverySlider() {
   );
 }
 
-/** Lance une radio LB : `start(prompt)` charge les titres puis joue. `loading` = prompt en cours. */
-export function useRadio() {
-  const [mode] = useDiscoveryMode();
-  const { playList } = usePlayer();
-  const [loading, setLoading] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const start = useCallback(
-    async (prompt: string) => {
-      setLoading(prompt);
-      setError(null);
-      try {
-        const tracks = await radio(prompt, mode);
-        if (tracks.length) playList(tracks, 0);
-        else setError('Rien trouvé pour cette radio.');
-      } catch (e) {
-        setError((e as Error).message);
-      } finally {
-        setLoading(null);
-      }
-    },
-    [mode, playList],
-  );
-  return { start, loading, error };
+/** Ouvre la radio `prompt` (`artist:(X)`, `tag:(x)`...) : sa page de titres, dans le mode Connu / Melange / Inconnu. */
+export function openRadio(prompt: string, title: string, kicker = 'Radio') {
+  router.push({ pathname: '/radio', params: { prompt, title, kicker } });
 }
 
 const styles = StyleSheet.create({

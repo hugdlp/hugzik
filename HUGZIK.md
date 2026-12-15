@@ -126,16 +126,39 @@ est l'intention (bouton pause, egaliseur) ; `buffering` = veut jouer mais rien n
   artistes que tu aimes » (`native/src/app/taste.tsx`, ouvert une fois d'office quand l'historique est mince, puis via
   « Modifier » sous « Tes artistes ») comptent comme ~10 écoutes chacun dans `mixes._artist_weights`.
 - `GET /brain/home` : cartes seulement (Daily Mix = grappes de genres, un mix par artiste préféré + ses voisins labs
-  ListenBrainz, un mix par genre dominant, « Tes artistes » avec photos YouTube Music via le Pi). Servi périmé pendant
-  la reconstruction (12 h), `status: building` la toute première fois.
+  ListenBrainz, un mix par genre dominant, mix personnalisés, « Tes artistes » avec photos YouTube Music via le Pi).
+  Servi périmé pendant la reconstruction (12 h, ou format plus ancien sans `personal`), `status: building` la toute
+  première fois.
 - `GET /brain/home/mixes/{id}` : les titres, construits à l'ouverture (6-14 s à froid) et préparés en fond juste
   après l'accueil, un mix à la fois. Titres « connus » : tes écoutes, sinon les classiques ListenBrainz de l'artiste.
 - `GET/PUT /brain/taste`, `GET /brain/taste/suggestions?seed=` (sans seed : portes d'entrée ; avec : similaires).
 - Radio Connu / Mélange / Inconnu : relatif à toi (`home.radio_for`) : Connu = classiques de l'artiste puis tes
-  artistes, Inconnu = aucun artiste de tes écoutes ni de tes choix, Mélange = alterné.
+  artistes, Inconnu = aucun artiste de tes écoutes ni de tes choix, Mélange = alterné. La radio d'un artiste ou d'un
+  genre s'ouvre comme un mix (`native/src/app/radio.tsx`, `GET /brain/radio/mix?prompt=&mode=`, gardée 6 h, moins de
+  10 titres = échec non gardé) : on voit les titres avant de lancer.
 - « Sorties récentes » sur l'accueil : sorties ListenBrainz des 30 derniers jours (`fresh-releases`, gardées 6 h),
   un de tes artistes, un proche (voisins des mix par artiste), une découverte dans tes genres.
   Écoute : album YouTube Music (recherche sans les « feat. »), sinon titre par titre depuis la tracklist
   MusicBrainz (`GET /brain/albums/{mbid}/tracks`, gardé 7 j). Une sortie absente de YouTube reste muette.
 - Invitation : la page `/brain/invite#token=` affiche un QR du lien `hugzik://connexion` (POST `/brain/invite/qr`,
   segno) ; l'appareil photo de l'iPhone l'ouvre dans l'app déjà connectée, sans module caméra dans l'app.
+
+## Mix : accueil en trois blocs, tous les mix dans Rechercher
+
+- Accueil (`native/src/components/for-you.tsx`) : « Reprendre » (dernière file et position gardées sur le
+  téléphone par le lecteur, `loadSavedSession`, puis « Écoutés récemment »), « Tout de suite » (tuiles : likes,
+  daylist, mix Connu, Daily Mix), « Du neuf pour toi » (sorties récentes, mix Inconnu).
+- Rechercher, champ vide (`mix-sections.tsx`) : mix personnalisés avec Connu / Mélange / Inconnu (même réglage que
+  les radios ; Mélange ajoute daylist et Daily Mix), mix par artiste (lien « Tes artistes »), mix par genre. La
+  grille « Parcourir tout » a disparu (Explorer sera refait).
+- Mix personnalisés (`brain/brain/personal.py`, ids `p-…`, dans `home.personal` par famille) : Connu = En boucle
+  (30 derniers jours), Tes likes mélangés, Tes classiques, Redécouvertes (beaucoup écouté puis plus rien depuis
+  90 j) ; Mélange = Tes recos (radio `recs:` ListenBrainz mêlée à tes titres), Même son que tes likes (vecteurs bliss) ;
+  Inconnu = Découvertes (voisins labs jamais écoutés), Sorties fraîches (2 titres par sortie du mois d'inconnus),
+  Terriers (radios « hard » de tes genres), Hors de ta bulle (genres des artistes proches absents des tiens).
+  Une carte n'est proposée que si elle aura de quoi se remplir ; un mix vide n'est jamais gardé (`EmptyMix`).
+- ListenBrainz limite les radios : les radios de genre d'un mix partent une à une, `_lb_get` attend et réessaie sur
+  429. Il renvoie aussi parfois 502 ou une page anti-robots : traité comme une panne passagère (on ne contourne pas).
+- Recherche de genres (`GET /brain/genres/search?q=`, `explore.genre_search`) : nom MusicBrainz, autres noms
+  Wikidata (P8052, en/fr/ja/pt/es/de, gardés 30 j) et quelques surnoms (`NICKNAMES` : « J-Funk » → future funk,
+  city pop). Comparaison sans accents, espaces ni tirets.

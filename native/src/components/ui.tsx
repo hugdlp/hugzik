@@ -261,12 +261,21 @@ export function EmptyState({
   );
 }
 
-export function Loading() {
-  return <ActivityIndicator style={styles.loading} color={Colors.textSecondary} />;
+/** Roue de chargement, avec une phrase si l'attente est longue. */
+export function Loading({ label }: { label?: string } = {}) {
+  if (!label) return <ActivityIndicator style={styles.loading} color={Colors.textSecondary} />;
+  return (
+    <View style={[styles.loading, styles.loadingLabelled]}>
+      <ActivityIndicator color={Colors.textSecondary} />
+      <Text style={styles.loadingText}>{label}</Text>
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.background },
+  loadingLabelled: { alignItems: 'center', gap: Spacing.sm, paddingHorizontal: Spacing.xl },
+  loadingText: { color: Colors.textSecondary, ...Type.caption, textAlign: 'center', lineHeight: 19 },
   flex: { flex: 1, minWidth: 0 },
   row: { flexDirection: 'row', alignItems: 'center', gap: Spacing.lg },
   pressedFade: { opacity: 0.6 },

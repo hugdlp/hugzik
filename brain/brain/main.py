@@ -356,6 +356,14 @@ async def for_you(refresh: bool = False, user: dict = Depends(current_user)) -> 
     return await discover.for_you(user, refresh)
 
 
+@api.get("/radio/mix")
+async def radio_mix(prompt: str, mode: str = "medium", user: dict = Depends(current_user)) -> dict:
+    """La radio d'un artiste ou d'un genre comme un mix a ouvrir : {status, tracks}, gardee 6 h."""
+    if mode not in ("easy", "medium", "hard"):
+        raise HTTPException(400, "mode : easy, medium ou hard")
+    return await home.radio_mix(user, prompt.strip()[:300], mode)
+
+
 @api.get("/radio")
 async def radio(prompt: str, mode: str = "medium", user: dict = Depends(current_user)) -> dict:
     if not user["lb_token"]:
@@ -386,6 +394,12 @@ class RatingIn(BaseModel):
 async def genres(user: dict = Depends(current_user)) -> dict:
     index, mine = await asyncio.gather(explore.genre_index(), explore.my_genres(user["id"]))
     return {"genres": index, "mine": mine}
+
+
+@api.get("/genres/search")
+async def genres_search(q: str, user: dict = Depends(current_user)) -> dict:
+    """Genres par nom ou autre nom (« DnB », « J-Funk », « シティ・ポップ »...)."""
+    return {"genres": await explore.genre_search(q[:80])}
 
 
 @api.get("/genres/{mbid}")

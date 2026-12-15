@@ -31,6 +31,10 @@ type Props<T> = TrackListHero & {
   tracksOf?: (data: T) => Track[];
   /** complete l'en-tete a partir des donnees chargees */
   heroOf?: (data: T | undefined, tracks: Track[]) => TrackListHero;
+  /** sous l'en-tete, avant les titres (ex. le choix Connu / Melange / Inconnu d'une radio) */
+  below?: ReactNode;
+  /** a la place de la liste vide pendant une construction cote cerveau */
+  pending?: (data: T | undefined) => string | null;
 };
 
 function shuffled<X>(list: X[]): X[] {
@@ -42,7 +46,17 @@ function shuffled<X>(list: X[]): X[] {
   return a;
 }
 
-export function TrackListScreen<T = Track[]>({ title, queryKey, load, empty, tracksOf, heroOf, ...fixed }: Props<T>) {
+export function TrackListScreen<T = Track[]>({
+  title,
+  queryKey,
+  load,
+  empty,
+  tracksOf,
+  heroOf,
+  below,
+  pending,
+  ...fixed
+}: Props<T>) {
   const { playList, current } = usePlayer();
   const inset = useChromeInset();
   const q = useQuery({ queryKey, queryFn: load, staleTime: 0 });
@@ -52,22 +66,26 @@ export function TrackListScreen<T = Track[]>({ title, queryKey, load, empty, tra
   const count = tracks.length ? `${tracks.length} ${tracks.length > 1 ? 'titres' : 'titre'}` : undefined;
   const meta = [hero.meta, count].filter(Boolean).join(' · ') || undefined;
 
+  const waiting = pending?.(q.data) ?? null;
   const header = (
-    <HeroHeader image={hero.image} tint={hero.tint} kicker={hero.kicker} art={hero.art} title={title} meta={meta}>
-      {tracks.length > 0 ? (
-        <>
-          <IconButton
-            name="shuffle"
-            size={24}
-            color={Colors.textSecondary}
-            label="Lecture aléatoire"
-            onPress={() => playList(shuffled(tracks), 0)}
-          />
-          <View style={styles.flex} />
-          <ListPlayButton ids={ids} onPlay={() => playList(tracks, 0)} />
-        </>
-      ) : null}
-    </HeroHeader>
+    <>
+      <HeroHeader image={hero.image} tint={hero.tint} kicker={hero.kicker} art={hero.art} title={title} meta={meta}>
+        {tracks.length > 0 ? (
+          <>
+            <IconButton
+              name="shuffle"
+              size={24}
+              color={Colors.textSecondary}
+              label="Lecture aléatoire"
+              onPress={() => playList(shuffled(tracks), 0)}
+            />
+            <View style={styles.flex} />
+            <ListPlayButton ids={ids} onPlay={() => playList(tracks, 0)} />
+          </>
+        ) : null}
+      </HeroHeader>
+      {below}
+    </>
   );
 
   return (
@@ -91,6 +109,8 @@ export function TrackListScreen<T = Track[]>({ title, queryKey, load, empty, tra
         ListEmptyComponent={
           q.isLoading ? (
             <Loading />
+          ) : waiting ? (
+            <Loading label={waiting} />
           ) : q.isError ? (
             <EmptyState icon="exclamationmark.triangle" text={`Impossible de charger : ${q.error.message}`} />
           ) : (
