@@ -17,7 +17,7 @@ import re
 import time
 from datetime import date
 
-from . import musike, personal
+from . import eras, musike, personal
 from .db import pool
 from .discover import radio
 from .mixes import (
@@ -583,7 +583,11 @@ async def radio_for(user: dict, prompt: str, mode: str, budget: float | None) ->
     known = {musike.norm(n) for n in await _artist_weights(user["id"])}
     lb_mode = {"easy": "easy", "hard": "hard"}.get(mode, "medium")
     # Inconnu jette des titres : on en demande plus
-    tracks = await radio(await _lb_token(user), prompt, lb_mode, 45 if mode == "hard" else 30, budget=budget)
+    token = await _lb_token(user)
+    # annee / pays (carte Explorer) : un vivier a soi, trie ensuite comme une radio
+    tracks = await eras.pool_for(user, prompt, token)
+    if tracks is None:
+        tracks = await radio(token, prompt, lb_mode, 45 if mode == "hard" else 30, budget=budget)
     seed = re.match(r"artist:\((.+)\)$", prompt.strip())
     if mode == "hard":
         drop = known | ({musike.norm(seed.group(1))} if seed else set())

@@ -325,7 +325,19 @@ export const friendsFeed = () => call<FriendsFeed>('/friends/feed');
 
 // ---------- carte des genres (onglet Explorer) ----------
 
-export type MapContinent = { id: string; name: string; color: string; x: number; y: number; r: number; root: string };
+/** land : par niveau (cote, puis lignes de relief) les contours [x0, y0, x1, y1, ...] ; lx, ly : ou ecrire son nom */
+export type MapContinent = {
+  id: string;
+  name: string;
+  color: string;
+  x: number;
+  y: number;
+  r: number;
+  root: string;
+  land?: number[][][];
+  lx?: number;
+  ly?: number;
+};
 /** m mbid, n nom, c continent, t niveau de zoom (0 phare -> 3), s rayon, p parent, yr annee, cc pays */
 export type MapGenre = {
   m: string;

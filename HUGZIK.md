@@ -168,8 +168,10 @@ est l'intention (bouton pause, egaliseur) ; `buffering` = veut jouer mais rien n
 - Cerveau (`brain/brain/genremap.py`, migration 008) : les ~2 230 genres MusicBrainz, avec Wikidata (parent P279,
   influences P737, pays P495, année P571, nombre de Wikipédia = notoriété). Continent par les mots du nom (le dernier
   mot qui parle gagne : « blues rock » = rock), sinon la filiation, sinon le pays ; « Hors-pistes » pour le reste.
-  Dans un continent : spirale de tournesol par sous-familles autour du genre phare, puis on écarte les points ; les
-  continents en anneau autour de la pop. Calcul ~0,5 s, gardé en base (`genre_map`, `genre_map_meta`), refait tous
+  Dans un continent : arbre en branches (chaque sous-famille part en presqu'île, les feuilles en grappe autour de leur
+  parent ; beaucoup de genres à plat = îlots par pays, sinon par décennie), puis on écarte les points. Continents
+  placés par forces (attirés par les liens entre leurs genres, la pop au centre). Côtes et lignes de relief : densité
+  des genres sur une grille, carrés qui marchent (`relief`), envoyées dans `continents[].land`. Calcul ~0,5 s, gardé en base (`genre_map`, `genre_map_meta`), refait tous
   les 30 jours, servi d'un bloc compressé (~390 Ko, `GET /brain/explore/map?v=` → `{same: true}` si l'app a déjà
   cette version). L'app garde sa copie (AsyncStorage `hugzik.genreMap`) : hors ligne, la carte reste.
 - Brouillard (`GET /brain/explore/map/me`) : genres de tes écoutes (étiquettes calculées par l'accueil, `home.tags`),
@@ -178,6 +180,10 @@ est l'intention (bouton pause, egaliseur) ; `buffering` = veut jouer mais rien n
 - App (`native/src/app/explore.tsx`, `components/genre-map.tsx`) : Skia + Gesture Handler. Tout est dessiné dans une
   image Skia en coordonnées de carte, refaite seulement au changement de niveau de zoom (demi-octave), de zone
   visible (demi-écran) ou de filtre ; le geste ne fait que la transformer. Noms par niveau de zoom, sans
-  chevauchement ; routes vers le parent de près. Curseur des époques (▶ fait défiler 1900 → aujourd'hui), pays,
-  recherche « aller à » (nom ou autre nom), fiche du genre (parent, sous-genres, Écouter, Ouvrir la page).
+  chevauchement ; chemins courbes vers le parent de près. Curseur des époques (▶ fait défiler 1900 → aujourd'hui) et
+  « Mix de l'année » ; fiche du genre (pays → mix du pays, parent, sous-genres, Écouter, Ouvrir la page).
+- Mix d'une année / d'un pays (`brain/brain/eras.py`) : prompts radio `year:1987` / `country:FR` de
+  `/brain/radio/mix`, triés ensuite en Connu / Mélange / Inconnu comme une radio. Année : albums MusicBrainz de
+  l'année (tes artistes, tes genres, des genres en vogue à l'époque hors des tiens), classés par auditeurs
+  ListenBrainz, puis leurs titres les plus écoutés. Pays : radios des genres nés dans ce pays (explorés d'abord).
   « Classements » : bouton trophée en haut.

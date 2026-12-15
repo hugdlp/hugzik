@@ -3,6 +3,7 @@
 // visible ou les filtres changent ; pendant le geste, on ne fait que deplacer et agrandir cette image.
 import {
   BlendMode,
+  BlurStyle,
   Canvas,
   Circle,
   Group,
@@ -15,6 +16,7 @@ import {
   vec,
   type SkCanvas,
   type SkFont,
+  type SkPath,
 } from '@shopify/react-native-skia';
 import { forwardRef, useCallback, useImperativeHandle, useMemo, useState } from 'react';
 import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
@@ -40,16 +42,16 @@ const MAX_ZOOM = 28;
 const CONTINENT_NAMES_UNTIL = 3.4;
 const LABEL_PX = 12;
 const FOG = 'rgba(11, 11, 13, 0.66)';
+/** au bout du curseur des epoques : toute la carte */
+export const NOW_YEAR = new Date().getFullYear();
 
 export type GenreMapHandle = { flyTo: (mbid: string, zoom?: number) => void; fit: () => void };
 
 type Props = {
   data: GenreMap;
   explored: Set<string>;
-  /** naissance <= annee (null : toutes les epoques) */
-  year: number | null;
-  /** pays d'origine (ISO), null : tous */
-  country: string | null;
+  /** les genres nes apres s'eteignent (NOW_YEAR : toute la carte) */
+  year: number;
   selected: string | null;
   onSelect: (g: MapGenre | null) => void;
 };
@@ -70,18 +72,48 @@ function bounds(data: GenreMap) {
   return { x0, y0, x1, y1 };
 }
 
-/** 0..1 : a quel point le genre ressort avec les filtres (1 = pleinement) */
-export function lit(g: MapGenre, year: number | null, country: string | null): number {
-  if (year != null) {
-    if (g.yr == null) return 0.1;
-    if (g.yr > year) return 0.03;
+/** 0..1 : a quel point le genre ressort a cette epoque (1 = pleinement ; sans date connue : a moitie) */
+export function lit(g: MapGenre, year: number): number {
+  if (year >= NOW_YEAR) return 1;
+  if (g.yr == null) return 0.3;
+  return g.yr > year ? 0.04 : 1;
+}
+
+/** Contour ferme et lisse (courbes entre les milieux des cotes) */
+function smoothLoop(pts: number[]): SkPath {
+  const path = Skia.PathBuilder.Make();
+  const n = pts.length / 2;
+  if (n < 3) return path.detach();
+  const mid = (i: number) => {
+    const a = i % n;
+    const b = (i + 1) % n;
+    return [(pts[2 * a] + pts[2 * b]) / 2, (pts[2 * a + 1] + pts[2 * b + 1]) / 2];
+  };
+  const [x0, y0] = mid(0);
+  path.moveTo(x0, y0);
+  for (let i = 1; i <= n; i++) {
+    const k = i % n;
+    const [x, y] = mid(i);
+    path.quadTo(pts[2 * k], pts[2 * k + 1], x, y);
   }
-  if (country && !g.cc.includes(country)) return 0.06;
-  return 1;
+  path.close();
+  return path.detach();
+}
+
+/** Terres de chaque continent : sa cote (une forme) et ses lignes de relief */
+type Land = { color: string; coast: SkPath; relief: SkPath[] };
+function buildLand(data: GenreMap): Land[] {
+  return data.continents
+    .filter((c) => c.land?.[0]?.length)
+    .map((c) => {
+      const coast = Skia.PathBuilder.Make();
+      for (const loop of c.land![0]) coast.addPath(smoothLoop(loop));
+      return { color: c.color, coast: coast.detach(), relief: c.land!.slice(1).flatMap((lv) => lv.map(smoothLoop)) };
+    });
 }
 
 export const GenreMapView = forwardRef<GenreMapHandle, Props>(function GenreMapView(
-  { data, explored, year, country, selected, onSelect },
+  { data, explored, year, selected, onSelect },
   ref,
 ) {
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -93,6 +125,7 @@ export const GenreMapView = forwardRef<GenreMapHandle, Props>(function GenreMapV
   const [view, setView] = useState<View_>({ b: 0, qx: 0, qy: 0 });
   const byId = useMemo(() => new Map(data.genres.map((g) => [g.m, g])), [data]);
   const color = useMemo(() => new Map(data.continents.map((c) => [c.id, c.color])), [data]);
+  const land = useMemo(() => buildLand(data), [data]);
 
   const fitAll = useCallback(() => {
     if (!size.w) return;
@@ -167,7 +200,6 @@ export const GenreMapView = forwardRef<GenreMapHandle, Props>(function GenreMapV
     const hStep = size.h / scaleB / 2;
     win.y0 = view.qy * step - 2 * hStep - 2 * step;
     win.y1 = view.qy * step + 2 * hStep + 2 * step;
-    const filtered = year != null || country != null;
     return createPicture(
       (canvas) =>
         drawMap(canvas, {
@@ -176,16 +208,15 @@ export const GenreMapView = forwardRef<GenreMapHandle, Props>(function GenreMapV
           color,
           explored,
           year,
-          country,
+          land,
           zoom,
           px: 1 / scaleB,
           win,
-          fog: !filtered,
           fonts,
         }),
       { x: box.x0 - 200, y: box.y0 - 200, width: box.x1 - box.x0 + 400, height: box.y1 - box.y0 + 400 },
     );
-  }, [data, byId, color, explored, year, country, scaleB, fit, view, size, fonts, box]);
+  }, [data, byId, color, explored, year, land, scaleB, fit, view, size, fonts, box]);
 
   const transform = useDerivedValue(() => [{ translateX: tx.value }, { translateY: ty.value }, { scale: sc.value }]);
 
@@ -296,18 +327,17 @@ type DrawOpts = {
   byId: Map<string, MapGenre>;
   color: Map<string, string>;
   explored: Set<string>;
-  year: number | null;
-  country: string | null;
+  year: number;
+  land: Land[];
   zoom: number;
   /** un pixel de l'ecran, en unites de la carte */
   px: number;
   win: { x0: number; x1: number; y0: number; y1: number };
-  fog: boolean;
   fonts: { label: SkFont; big: SkFont; continent: SkFont };
 };
 
 function drawMap(canvas: SkCanvas, o: DrawOpts) {
-  const { data, byId, color, explored, year, country, zoom, px, win, fog, fonts } = o;
+  const { data, byId, color, explored, year, land, zoom, px, win, fonts } = o;
   const paint = Skia.Paint();
   paint.setAntiAlias(true);
   const col = (hex: string, a: number) => {
@@ -316,8 +346,29 @@ function drawMap(canvas: SkCanvas, o: DrawOpts) {
     return c;
   };
 
-  // terres : un halo doux par continent
-  for (const c of data.continents) {
+  // terres : une lueur floue sous la cote, la terre, la cote, puis les lignes de relief
+  const glow = Skia.Paint();
+  glow.setAntiAlias(true);
+  glow.setMaskFilter(Skia.MaskFilter.MakeBlur(BlurStyle.Normal, 18, true));
+  const stroke = Skia.Paint();
+  stroke.setAntiAlias(true);
+  stroke.setStyle(PaintStyle.Stroke);
+  for (const l of land) {
+    glow.setColor(col(l.color, 0.1));
+    canvas.drawPath(l.coast, glow);
+    paint.setColor(col(l.color, 0.08));
+    canvas.drawPath(l.coast, paint);
+    stroke.setStrokeWidth(1.3 * px);
+    stroke.setColor(col(l.color, 0.42));
+    canvas.drawPath(l.coast, stroke);
+    stroke.setStrokeWidth(px);
+    l.relief.forEach((r, i) => {
+      stroke.setColor(col(l.color, 0.16 + 0.06 * i));
+      canvas.drawPath(r, stroke);
+    });
+  }
+  // ancienne carte (sans cotes) : un halo doux par continent
+  for (const c of land.length ? [] : data.continents) {
     const g = Skia.Paint();
     g.setShader(
       Skia.Shader.MakeRadialGradient(
@@ -331,26 +382,30 @@ function drawMap(canvas: SkCanvas, o: DrawOpts) {
     canvas.drawCircle(c.x, c.y, c.r * 1.08, g);
   }
 
-  // routes : chaque genre relie a son parent, une fois qu'on s'est rapproche
+  // chemins : chaque genre relie a son parent par une courbe, une fois qu'on s'est rapproche
   if (zoom >= 2.6) {
-    paint.setStyle(PaintStyle.Stroke);
-    paint.setStrokeWidth(px);
+    stroke.setStrokeWidth(px);
     for (const g of data.genres) {
       const p = g.p ? byId.get(g.p) : undefined;
       if (!p) continue;
-      const a = Math.min(lit(g, year, country), lit(p, year, country));
-      paint.setColor(col(color.get(g.c) ?? '#888888', 0.2 * a));
-      canvas.drawLine(g.x, g.y, p.x, p.y, paint);
+      const a = Math.min(lit(g, year), lit(p, year));
+      stroke.setColor(col(color.get(g.c) ?? '#888888', 0.22 * a));
+      // la courbe part d'un cote ou de l'autre selon le genre
+      const bend = (parseInt(g.m.slice(0, 2), 16) / 255 - 0.5) * 0.5;
+      const road = Skia.PathBuilder.Make()
+        .moveTo(p.x, p.y)
+        .quadTo((g.x + p.x) / 2 - (g.y - p.y) * bend, (g.y + p.y) / 2 + (g.x - p.x) * bend, g.x, g.y)
+        .detach();
+      canvas.drawPath(road, stroke);
     }
-    paint.setStyle(PaintStyle.Fill);
   }
 
   // points : les genres explores brillent
   const minR = 1.4 * px;
   for (const g of data.genres) {
-    const a = lit(g, year, country);
+    const a = lit(g, year);
     const hex = color.get(g.c) ?? '#888888';
-    const fresh = year != null && g.yr != null && g.yr <= year && g.yr > year - 5;
+    const fresh = year < NOW_YEAR && g.yr != null && g.yr <= year && g.yr > year - 5;
     if (explored.has(g.m) || fresh) {
       paint.setColor(col(hex, (fresh ? 0.45 : 0.22) * a));
       canvas.drawCircle(g.x, g.y, g.s * (fresh ? 3.2 : 2.3), paint);
@@ -360,30 +415,28 @@ function drawMap(canvas: SkCanvas, o: DrawOpts) {
   }
 
   // brouillard : un voile sur toute la carte, perce autour de chaque genre explore
-  if (fog) {
-    canvas.saveLayer();
-    const veil = Skia.Paint();
-    veil.setColor(Skia.Color(FOG));
-    canvas.drawRect({ x: -1e5, y: -1e5, width: 2e5, height: 2e5 }, veil);
-    const hole = Skia.Paint();
-    hole.setBlendMode(BlendMode.DstOut);
-    for (const m of explored) {
-      const g = byId.get(m);
-      if (!g) continue;
-      const r = 55 + g.s * 4;
-      hole.setShader(
-        Skia.Shader.MakeRadialGradient(
-          vec(g.x, g.y),
-          r,
-          [Skia.Color('rgba(0,0,0,1)'), Skia.Color('rgba(0,0,0,0.85)'), Skia.Color('rgba(0,0,0,0)')],
-          [0, 0.45, 1],
-          TileMode.Clamp,
-        ),
-      );
-      canvas.drawCircle(g.x, g.y, r, hole);
-    }
-    canvas.restore();
+  canvas.saveLayer();
+  const veil = Skia.Paint();
+  veil.setColor(Skia.Color(FOG));
+  canvas.drawRect({ x: -1e5, y: -1e5, width: 2e5, height: 2e5 }, veil);
+  const hole = Skia.Paint();
+  hole.setBlendMode(BlendMode.DstOut);
+  for (const m of explored) {
+    const g = byId.get(m);
+    if (!g) continue;
+    const r = 55 + g.s * 4;
+    hole.setShader(
+      Skia.Shader.MakeRadialGradient(
+        vec(g.x, g.y),
+        r,
+        [Skia.Color('rgba(0,0,0,1)'), Skia.Color('rgba(0,0,0,0.85)'), Skia.Color('rgba(0,0,0,0)')],
+        [0, 0.45, 1],
+        TileMode.Clamp,
+      ),
+    );
+    canvas.drawCircle(g.x, g.y, r, hole);
   }
+  canvas.restore();
 
   // noms : les plus connus d'abord, sans chevauchement, seulement dans la zone visible
   const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
@@ -410,12 +463,11 @@ function drawMap(canvas: SkCanvas, o: DrawOpts) {
   };
   const text = Skia.Paint();
   text.setAntiAlias(true);
-  const filtered = year != null || country != null;
+  const filtered = year < NOW_YEAR;
   for (const g of data.genres) {
     if (zoom < TIER_ZOOM[g.t]) continue;
     if (g.x < win.x0 || g.x > win.x1 || g.y < win.y0 || g.y > win.y1) continue;
-    const a = lit(g, year, country);
-    if (filtered && a < 1) continue;
+    if (filtered && lit(g, year) < 1) continue;
     const font = g.t === 0 ? fonts.big : fonts.label;
     const w = font.measureText(g.n).width;
     const h = (g.t === 0 ? 13.5 : LABEL_PX) * px;
@@ -424,7 +476,7 @@ function drawMap(canvas: SkCanvas, o: DrawOpts) {
     const r = { x0: x - 2 * px, y0: y - h, x1: x + w + 2 * px, y1: y + 3 * px };
     if (!free(r)) continue;
     keep(r);
-    const on = explored.has(g.m) || filtered;
+    const on = explored.has(g.m);
     text.setColor(Skia.Color(on ? Colors.text : 'rgba(167, 167, 178, 0.55)'));
     canvas.drawText(g.n, x, y, text, font);
   }
@@ -435,7 +487,7 @@ function drawMap(canvas: SkCanvas, o: DrawOpts) {
       const label = c.name.toUpperCase();
       const w = fonts.continent.measureText(label).width;
       text.setColor(col(c.color, Math.min(1, (CONTINENT_NAMES_UNTIL - zoom) / 1.2)));
-      canvas.drawText(label, c.x - w / 2, c.y - c.r - 14 * px, text, fonts.continent);
+      canvas.drawText(label, (c.lx ?? c.x) - w / 2, c.ly ?? c.y - c.r - 14 * px, text, fonts.continent);
     }
   }
 }

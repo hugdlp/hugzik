@@ -24,15 +24,18 @@ import { loadSavedSession, usePlayer, type SavedSession } from '@/lib/player';
 
 const TASTE_ASKED = 'hugzik.tasteAsked';
 
-/** Grand titre d'un des trois blocs de l'accueil. */
-function Block({ title, children }: { title: string; children: ReactNode }) {
+/** Un des trois blocs de l'accueil, avec ou sans grand titre. */
+function Block({ title, children }: { title?: string; children: ReactNode }) {
   return (
     <View style={styles.block}>
-      <Text style={styles.blockTitle}>{title}</Text>
+      {title ? <Text style={styles.blockTitle}>{title}</Text> : null}
       {children}
     </View>
   );
 }
+
+// image provisoire en tete de l'accueil (a remplacer par le vrai visuel, meme ratio 5:2)
+const BANNER = require('../../assets/images/home-banner.png');
 
 /** Carte « Dis-nous ce que tu aimes » : tant que l'accueil n'a pas de quoi se remplir. */
 function TasteCard({ artists }: { artists: TasteArtist[] }) {
@@ -159,6 +162,7 @@ export function ForYou({ header }: { header?: ReactNode }) {
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={Colors.textSecondary} />}
     >
       {header}
+      <Image source={BANNER} style={styles.banner} contentFit="cover" />
 
       {needsTaste && <TasteCard artists={h?.artists ?? []} />}
       {h?.status === 'building' && (
@@ -172,7 +176,7 @@ export function ForYou({ header }: { header?: ReactNode }) {
       )}
 
       {(saved || recent.length > 0) && (
-        <Block title="Reprendre">
+        <Block>
           {saved && <ResumeCard saved={saved} />}
           {recent.length > 0 && (
             <Shelf
@@ -197,7 +201,7 @@ export function ForYou({ header }: { header?: ReactNode }) {
       </Block>
 
       {(!!h?.releases?.length || unknown.length > 0) && (
-        <Block title="Du neuf pour toi">
+        <Block>
           {!!h?.releases?.length && (
             <Shelf tight title="Sorties récentes" subtitle="Tes artistes, leurs proches et du neuf dans tes genres">
               {h.releases.map((a) => (
@@ -222,6 +226,13 @@ const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   pressed: { opacity: 0.85, transform: [{ scale: 0.98 }] },
   block: { marginTop: Spacing.xxl },
+  banner: {
+    marginHorizontal: Spacing.lg,
+    marginTop: Spacing.md,
+    aspectRatio: 5 / 2,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.surface,
+  },
   blockTitle: { color: Colors.text, ...Type.title, paddingHorizontal: Spacing.lg, marginBottom: Spacing.md },
   building: {
     flexDirection: 'row',
