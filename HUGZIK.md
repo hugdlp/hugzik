@@ -91,6 +91,15 @@ npx expo start --dev-client
 
 > Usage perso et entre potes : la recuperation des flux YouTube va a l'encontre de leurs conditions d'utilisation.
 
+Lecteur (`native/src/lib/player.tsx` + `playback.ts`) : l'affichage (titre surligne, mini lecteur, lecteur, widget
+de l'ecran verrouille) vient d'un seul store, ecrit par un observateur qui relit les proprietes du lecteur natif
+(`currentIndex`, `playing`, `isBuffering`, `currentTime`) a chaque evenement, apres chaque commande, chaque seconde et
+au retour au premier plan. On ne se fie jamais au contenu des evenements d'expo-audio : en retard apres un changement
+de file, et absents sur iOS pour une pause de l'ecran verrouille, une coupure reseau ou un flux en echec. `playing`
+est l'intention (bouton pause, egaliseur) ; `buffering` = veut jouer mais rien ne sort. Les ecrans lisent
+`usePlayback(selecteur)` / `useProgress()` et ne se redessinent que sur ce qu'ils lisent. Le widget n'est repousse
+(`updateLockScreenMetadata`) qu'au changement de titre : l'appel vide et recree le widget, la pochette clignoterait.
+
 ## Brique 6 : fiabilite et potes
 
 - **Watchdog** (`sound/watchdog.py`, service `watchdog` du Pi, meme image que `sound`) : toutes les 15 min,

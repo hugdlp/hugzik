@@ -11,9 +11,8 @@ import { usePlayer } from '@/lib/player';
 type Item = { kind: 'title'; label: string } | { kind: 'track'; track: Track; index: number } | { kind: 'hint' };
 
 export function PlayerQueue({ onClose }: { onClose: () => void }) {
-  const { queue, status, current, toggle, skipTo } = usePlayer();
+  const { queue, index: at, current, toggle, skipTo } = usePlayer();
   const insets = useSafeAreaInsets();
-  const at = status.currentIndex;
   const upcoming = queue.slice(at + 1);
 
   const items: Item[] = [

@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Colors, Radius, Spacing, Type } from '@/constants/theme';
 import { artistLine, cover, formatTime, type Track } from '@/lib/api';
-import { usePlayer } from '@/lib/player';
+import { usePlayback } from '@/lib/player';
 
 type Props = {
   track: Track;
@@ -19,8 +19,7 @@ type Props = {
 };
 
 export function TrackRow({ track, active, onPress, index, hideAlbum, showDuration }: Props) {
-  const { status } = usePlayer();
-  const playing = active && status.playing;
+  const playing = usePlayback((s) => s.playing) && !!active;
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
       {index != null ? (

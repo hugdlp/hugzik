@@ -8,13 +8,12 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { LikeButton } from '@/components/like-button';
 import { Chrome, Colors, Radius, Spacing, Type } from '@/constants/theme';
 import { artistLine, cover } from '@/lib/api';
-import { usePlayer } from '@/lib/player';
+import { usePlayer, useProgress } from '@/lib/player';
 
 export function MiniPlayer() {
-  const { current, status, toggle } = usePlayer();
+  const { current, playing, buffering, toggle } = usePlayer();
   if (!current) return null;
   const art = cover(current);
-  const progress = status.duration > 0 ? Math.min(1, status.currentTime / status.duration) : 0;
 
   return (
     <Pressable onPress={() => router.push('/player')} style={styles.wrap} accessibilityLabel="Ouvrir le lecteur">
@@ -37,19 +36,28 @@ export function MiniPlayer() {
           onPress={toggle}
           hitSlop={10}
           style={styles.button}
-          accessibilityLabel={status.playing ? 'Pause' : 'Lecture'}
+          accessibilityLabel={playing ? 'Pause' : 'Lecture'}
         >
-          {status.isBuffering && !status.playing ? (
+          {buffering ? (
             <ActivityIndicator color={Colors.text} />
           ) : (
-            <SymbolView name={status.playing ? 'pause.fill' : 'play.fill'} tintColor={Colors.text} size={24} />
+            <SymbolView name={playing ? 'pause.fill' : 'play.fill'} tintColor={Colors.text} size={24} />
           )}
         </Pressable>
       </View>
-      <View style={styles.track}>
-        <View style={[styles.fill, { width: `${progress * 100}%` }]} />
-      </View>
+      <MiniProgress />
     </Pressable>
+  );
+}
+
+/** Barre fine du bas : seule partie redessinee a chaque tick de position. */
+function MiniProgress() {
+  const { position, duration } = useProgress();
+  const progress = duration > 0 ? Math.min(1, position / duration) : 0;
+  return (
+    <View style={styles.track}>
+      <View style={[styles.fill, { width: `${progress * 100}%` }]} />
+    </View>
   );
 }
 

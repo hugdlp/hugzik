@@ -15,7 +15,7 @@ import { Colors, Gradients, Radius, Spacing, Type } from '@/constants/theme';
 import { artistLine, cover, type Track } from '@/lib/api';
 import { useLibrary } from '@/lib/library';
 import { openArtistByName } from '@/lib/navigation';
-import { usePlayer } from '@/lib/player';
+import { usePlayer, useProgress } from '@/lib/player';
 
 const PLAY_SIZE = 72;
 
@@ -32,8 +32,14 @@ function openArtistOf(t: Track) {
   });
 }
 
+/** Progression : seule partie de l'ecran redessinee a chaque tick de position. */
+function LiveProgress({ fallback, onSeek }: { fallback: number; onSeek: (sec: number) => void }) {
+  const { position, duration } = useProgress();
+  return <PlayerProgress currentTime={position} duration={duration || fallback} onSeek={onSeek} />;
+}
+
 export default function PlayerScreen() {
-  const { current, status, queue, toggle, next, previous, seekTo } = usePlayer();
+  const { current, index, playing, buffering, queue, toggle, next, previous, seekTo } = usePlayer();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { user } = useLibrary();
@@ -51,9 +57,8 @@ export default function PlayerScreen() {
   }
 
   const art = cover(current);
-  const duration = status.duration || current.duration || 0;
   const coverSize = Math.min(width - 2 * Spacing.xl, 520);
-  const upcoming = queue.length - status.currentIndex - 1;
+  const upcoming = queue.length - index - 1;
 
   return (
     <View style={styles.screen}>
@@ -113,7 +118,7 @@ export default function PlayerScreen() {
           <LikeButton track={current} size={26} />
         </View>
 
-        <PlayerProgress currentTime={status.currentTime} duration={duration} onSeek={seekTo} />
+        <LiveProgress fallback={current.duration || 0} onSeek={seekTo} />
 
         <View style={styles.controls}>
           <Pressable
@@ -126,17 +131,17 @@ export default function PlayerScreen() {
           </Pressable>
           <Pressable
             onPress={toggle}
-            accessibilityLabel={status.playing ? 'Pause' : 'Lecture'}
+            accessibilityLabel={playing ? 'Pause' : 'Lecture'}
             style={({ pressed }) => [styles.play, pressed && styles.playPressed]}
           >
-            {status.isBuffering && !status.playing ? (
+            {buffering ? (
               <ActivityIndicator color={Colors.background} />
             ) : (
               <SymbolView
-                name={status.playing ? 'pause.fill' : 'play.fill'}
+                name={playing ? 'pause.fill' : 'play.fill'}
                 tintColor={Colors.background}
                 size={30}
-                style={status.playing ? undefined : styles.playIconNudge}
+                style={playing ? undefined : styles.playIconNudge}
               />
             )}
           </Pressable>
@@ -183,7 +188,7 @@ export default function PlayerScreen() {
           <Text style={styles.queueLabel}>À suivre</Text>
           <Text numberOfLines={1} style={styles.queueNext}>
             {upcoming > 0
-              ? `${queue[status.currentIndex + 1].title} · ${upcoming} ${upcoming > 1 ? 'titres' : 'titre'}`
+              ? `${queue[index + 1].title} · ${upcoming} ${upcoming > 1 ? 'titres' : 'titre'}`
               : 'La radio du titre prendra le relais'}
           </Text>
           <SymbolView name="chevron.up" tintColor={Colors.textSecondary} size={14} />

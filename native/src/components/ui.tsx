@@ -8,15 +8,15 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, t
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Chrome, Colors, Gradients, Radius, Spacing, Type } from '@/constants/theme';
-import { usePlayer } from '@/lib/player';
+import { usePlayback, usePlayer } from '@/lib/player';
 
 type SymbolName = SymbolViewProps['name'];
 
 /** Place a laisser en bas d'une liste pour passer sous la barre d'onglets et le mini lecteur. */
 export function useChromeInset(): number {
   const insets = useSafeAreaInsets();
-  const { current } = usePlayer();
-  return insets.bottom + Chrome.tabBar + (current ? Chrome.miniPlayer : 0) + Spacing.lg;
+  const hasTrack = usePlayback((s) => !!s.current);
+  return insets.bottom + Chrome.tabBar + (hasTrack ? Chrome.miniPlayer : 0) + Spacing.lg;
 }
 
 /** Fond d'ecran. `edges` : 'top' pour un ecran a barre simple ; rien pour un ecran a en-tete plein bord. */
@@ -138,9 +138,9 @@ export function PlayButton({
 
 /** Lit la liste ; si un titre de la liste joue deja, met en pause / reprend. */
 export function ListPlayButton({ ids, onPlay, size }: { ids: string[]; onPlay: () => void; size?: number }) {
-  const { current, status, toggle } = usePlayer();
+  const { current, playing, toggle } = usePlayer();
   const mine = !!current && ids.includes(current.id);
-  return <PlayButton size={size} playing={mine && status.playing} onPress={mine ? toggle : onPlay} />;
+  return <PlayButton size={size} playing={mine && playing} onPress={mine ? toggle : onPlay} />;
 }
 
 export function Chip({
