@@ -6,6 +6,7 @@
     "orientation": "portrait",
     "scheme": "hugzik",
     "userInterfaceStyle": "dark",
+    "icon": "./assets/images/icon.png",
     "backgroundColor": "#0B0B0D",
     "ios": {
       "supportsTablet": false,
@@ -21,6 +22,10 @@
     },
     "android": {
       "package": "com.blacegames.hugzik",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/icon.png",
+        "backgroundColor": "#FF5A36"
+      },
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "android.permission.MODIFY_AUDIO_SETTINGS",
