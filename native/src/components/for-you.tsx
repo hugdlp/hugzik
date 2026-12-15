@@ -1,6 +1,6 @@
 // Accueil en trois blocs : reprendre la ou on en etait, une vibe connue tout de suite (sans reflechir), et du neuf
 // (sorties, decouvertes). Les cartes viennent de /brain/home (rapide) ; les titres d'un mix se chargent a son
-// ouverture. Tous les mix (par artiste, par genre, Connu / Melange / Inconnu) sont dans Rechercher.
+// ouverture. Tous les mix (par artiste, par genre, par annee, par pays, Connu / Melange / Inconnu) sont dans l'onglet Mix.
 // Peu d'historique : on propose (une fois d'office) de choisir ses artistes.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useQuery } from '@tanstack/react-query';
@@ -33,9 +33,6 @@ function Block({ title, children }: { title?: string; children: ReactNode }) {
     </View>
   );
 }
-
-// image provisoire en tete de l'accueil (a remplacer par le vrai visuel, meme ratio 5:2)
-const BANNER = require('../../assets/images/home-banner.png');
 
 /** Carte « Dis-nous ce que tu aimes » : tant que l'accueil n'a pas de quoi se remplir. */
 function TasteCard({ artists }: { artists: TasteArtist[] }) {
@@ -162,7 +159,6 @@ export function ForYou({ header }: { header?: ReactNode }) {
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={Colors.textSecondary} />}
     >
       {header}
-      <Image source={BANNER} style={styles.banner} contentFit="cover" />
 
       {needsTaste && <TasteCard artists={h?.artists ?? []} />}
       {h?.status === 'building' && (
@@ -226,13 +222,6 @@ const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   pressed: { opacity: 0.85, transform: [{ scale: 0.98 }] },
   block: { marginTop: Spacing.xxl },
-  banner: {
-    marginHorizontal: Spacing.lg,
-    marginTop: Spacing.md,
-    aspectRatio: 5 / 2,
-    borderRadius: Radius.md,
-    backgroundColor: Colors.surface,
-  },
   blockTitle: { color: Colors.text, ...Type.title, paddingHorizontal: Spacing.lg, marginBottom: Spacing.md },
   building: {
     flexDirection: 'row',

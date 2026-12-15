@@ -5,7 +5,7 @@ import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { MixMosaic, mixCovers, openMix } from '@/components/mix-card';
+import { MIX_PLACEHOLDER, MixMosaic, mixCovers, openMix } from '@/components/mix-card';
 import { ListPlayButton } from '@/components/ui';
 import { Colors, Radius, Spacing, tileColor, tintGradient, Type } from '@/constants/theme';
 import { cover, type Track } from '@/lib/api';
@@ -26,7 +26,7 @@ function IconArt({ icon, background }: { icon: SymbolViewProps['name']; backgrou
 }
 
 function CoverArt({ uri }: { uri: string | null | undefined }) {
-  return <Image source={uri} style={styles.cover} contentFit="cover" transition={150} />;
+  return <Image source={uri ?? MIX_PLACEHOLDER} style={styles.cover} contentFit="cover" transition={150} />;
 }
 
 /** Grille 2 colonnes de tuiles compactes, seulement celles qui ont des donnees (8 max). */

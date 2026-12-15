@@ -7,6 +7,9 @@ import { Colors, Radius, Spacing, tileColor, Type } from '@/constants/theme';
 import { cover } from '@/lib/api';
 import type { Mix } from '@/lib/brain';
 
+/** image provisoire d'un mix qui n'a encore ni pochette ni photo (a remplacer, meme nom, carre) */
+export const MIX_PLACEHOLDER = require('../../assets/images/mix-placeholder.png');
+
 export function openMix(m: Mix) {
   router.push({ pathname: '/mix/[id]', params: { id: m.id, title: m.title } });
 }
@@ -34,7 +37,9 @@ export function MixMosaic({ mix, size, radius = 0 }: { mix: Mix; size: number; r
         covers.map((c, i) => <Image key={i} source={c} style={{ width: half, height: half }} contentFit="cover" />)
       ) : covers.length ? (
         <Image source={covers[0]} style={{ width: size, height: size }} contentFit="cover" />
-      ) : null}
+      ) : (
+        <Image source={MIX_PLACEHOLDER} style={{ width: size, height: size }} contentFit="cover" />
+      )}
     </View>
   );
 }

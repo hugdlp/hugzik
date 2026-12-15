@@ -143,14 +143,17 @@ est l'intention (bouton pause, egaliseur) ; `buffering` = veut jouer mais rien n
 - Invitation : la page `/brain/invite#token=` affiche un QR du lien `hugzik://connexion` (POST `/brain/invite/qr`,
   segno) ; l'appareil photo de l'iPhone l'ouvre dans l'app déjà connectée, sans module caméra dans l'app.
 
-## Mix : accueil en trois blocs, tous les mix dans Rechercher
+## Mix : accueil en trois blocs (avec la recherche), tous les mix dans l'onglet Mix
 
-- Accueil (`native/src/components/for-you.tsx`) : « Reprendre » (dernière file et position gardées sur le
-  téléphone par le lecteur, `loadSavedSession`, puis « Écoutés récemment »), « Tout de suite » (tuiles : likes,
-  daylist, mix Connu, Daily Mix), « Du neuf pour toi » (sorties récentes, mix Inconnu).
-- Rechercher, champ vide (`mix-sections.tsx`) : mix personnalisés avec Connu / Mélange / Inconnu (même réglage que
-  les radios ; Mélange ajoute daylist et Daily Mix), mix par artiste (lien « Tes artistes »), mix par genre. La
-  grille « Parcourir tout » a disparu (Explorer sera refait).
+- Accueil (`native/src/app/index.tsx`, `components/for-you.tsx`) : champ de recherche sous la salutation
+  (`components/search-panel.tsx` ; dès 2 lettres, genres, artistes et titres à la place de l'accueil), puis un bloc
+  reprise (dernière file et position, « Écoutés récemment »), « Tout de suite » (tuiles : likes, daylist, mix Connu,
+  Daily Mix), un bloc nouveautés (sorties récentes, mix Inconnu). Mix sans pochette ni photo :
+  `assets/images/mix-placeholder.png` (provisoire, carré, à remplacer sous le même nom).
+- Onglet Mix (`app/mixes.tsx`, `mix-sections.tsx`, `era-mixes.tsx`) : mix personnalisés avec Connu / Mélange /
+  Inconnu (même réglage que les radios ; Mélange ajoute daylist et Daily Mix), mix par artiste, mix par genre, mix
+  par année (une par décennie, change chaque semaine, plus l'année en cours) et par pays (ceux des genres que tu as
+  explorés sur la carte).
 - Mix personnalisés (`brain/brain/personal.py`, ids `p-…`, dans `home.personal` par famille) : Connu = En boucle
   (30 derniers jours), Tes likes mélangés, Tes classiques, Redécouvertes (beaucoup écouté puis plus rien depuis
   90 j) ; Mélange = Tes recos (radio `recs:` ListenBrainz mêlée à tes titres), Même son que tes likes (vecteurs bliss) ;

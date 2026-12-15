@@ -25,7 +25,7 @@ export default function RootLayout() {
             <ThemeProvider value={theme}>
               <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: Colors.background } }}>
                 <Stack.Screen name="index" options={{ animation: 'none' }} />
-                <Stack.Screen name="search" options={{ animation: 'none' }} />
+                <Stack.Screen name="mixes" options={{ animation: 'none' }} />
                 <Stack.Screen name="library" options={{ animation: 'none' }} />
                 <Stack.Screen name="player" options={{ presentation: 'modal' }} />
                 <Stack.Screen name="likes" />

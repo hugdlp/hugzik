@@ -1,32 +1,44 @@
-// Onglet Accueil : salutation, raccourcis et « Pour toi » (la recherche vit dans l'onglet Rechercher).
+// Onglet Accueil : salutation, champ de recherche, puis « Pour toi » ; des 2 lettres tapees, les resultats a la place.
 import { router } from 'expo-router';
+import { useState } from 'react';
 import { SymbolView } from 'expo-symbols';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { ForYou } from '@/components/for-you';
 import { HomeGlow, HomeHeader } from '@/components/home-header';
+import { SearchField, SearchResults, useDebounced } from '@/components/search-panel';
 import { Screen, useChromeInset } from '@/components/ui';
 import { Colors, Radius, Spacing, Type } from '@/constants/theme';
 import { hasMusicAccess } from '@/lib/api';
 import { useLibrary } from '@/lib/library';
 
-function Header() {
-  return (
-    <>
-      <HomeGlow />
-      <HomeHeader />
-    </>
-  );
-}
-
 export default function HomeScreen() {
   const { user, ready } = useLibrary();
   const bottom = useChromeInset();
+  const [text, setText] = useState('');
+  const q = useDebounced(text.trim(), 350);
 
+  // en-tete et champ fixes (le champ garde le clavier quand les resultats remplacent l'accueil)
+  const top = (
+    <>
+      <HomeGlow />
+      <HomeHeader />
+      <SearchField value={text} onChange={setText} />
+    </>
+  );
+  if (q.length >= 2) {
+    return (
+      <Screen top={false}>
+        {top}
+        <SearchResults q={q} />
+      </Screen>
+    );
+  }
   if (user) {
     return (
       <Screen top={false}>
-        <ForYou header={<Header />} />
+        {top}
+        <ForYou />
       </Screen>
     );
   }
@@ -35,8 +47,8 @@ export default function HomeScreen() {
   const canListen = hasMusicAccess() || !ready;
   return (
     <Screen top={false}>
-      <ScrollView contentContainerStyle={{ paddingBottom: bottom }}>
-        <Header />
+      {top}
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: bottom }}>
         <View style={styles.welcome}>
           <View style={styles.badge}>
             <SymbolView name={canListen ? 'music.note' : 'envelope.open.fill'} tintColor={Colors.onAccent} size={30} />
@@ -44,18 +56,9 @@ export default function HomeScreen() {
           <Text style={styles.title}>{canListen ? 'Lance la musique' : 'Bienvenue sur hugzik'}</Text>
           <Text style={styles.text}>
             {canListen
-              ? 'Cherche un titre ou un artiste pour lancer la musique. Connecte-toi pour tes mixes, ta daylist et tes recos.'
+              ? 'Cherche un titre ou un artiste ci-dessus pour lancer la musique. Connecte-toi pour tes mixes, ta daylist et tes recos.'
               : 'Ouvre le lien d’invitation que t’a envoyé Hugo, ou colle ton jeton dans les réglages.'}
           </Text>
-          {canListen ? (
-            <Pressable
-              style={({ pressed }) => [styles.button, pressed && styles.pressed]}
-              onPress={() => router.push('/search')}
-            >
-              <SymbolView name="magnifyingglass" tintColor={Colors.onAccent} size={16} />
-              <Text style={styles.buttonText}>Rechercher</Text>
-            </Pressable>
-          ) : null}
           <Pressable
             style={({ pressed }) => [canListen ? styles.ghost : styles.button, pressed && styles.pressed]}
             onPress={() => router.push('/settings')}

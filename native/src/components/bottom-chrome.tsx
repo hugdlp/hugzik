@@ -1,4 +1,4 @@
-// Bas de l'ecran, commun a toute l'app : mini lecteur flottant + barre d'onglets (Accueil, Rechercher, Explorer,
+// Bas de l'ecran, commun a toute l'app : mini lecteur flottant + barre d'onglets (Accueil, Mix, Explorer,
 // Bibliotheque), sur un degrade qui fond le contenu dans le noir. Rendu une fois par le layout racine, par-dessus
 // la pile ; cache sur le lecteur plein ecran et la connexion. Les listes laissent `useChromeInset()` en bas.
 import { router, usePathname } from 'expo-router';
@@ -11,7 +11,7 @@ import { MiniPlayer } from '@/components/mini-player';
 import { Chrome, Colors, Gradients } from '@/constants/theme';
 
 type Tab = {
-  href: '/' | '/search' | '/explore' | '/library';
+  href: '/' | '/mixes' | '/explore' | '/library';
   label: string;
   icon: SymbolViewProps['name'];
   on: SymbolViewProps['name'];
@@ -19,7 +19,7 @@ type Tab = {
 
 const TABS: Tab[] = [
   { href: '/', label: 'Accueil', icon: 'house', on: 'house.fill' },
-  { href: '/search', label: 'Rechercher', icon: 'magnifyingglass', on: 'magnifyingglass' },
+  { href: '/mixes', label: 'Mix', icon: 'square.stack', on: 'square.stack.fill' },
   { href: '/explore', label: 'Explorer', icon: 'safari', on: 'safari.fill' },
   { href: '/library', label: 'Bibliothèque', icon: 'books.vertical', on: 'books.vertical.fill' },
 ];

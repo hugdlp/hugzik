@@ -1,4 +1,4 @@
-// Rechercher, champ vide : tous les mix, en sections. Mix personnalises (onglets Connu / Melange / Inconnu, le meme
+// Onglet Mix : tous les mix, en sections. Mix personnalises (onglets Connu / Melange / Inconnu, le meme
 // reglage que les radios), mix par artiste, mix par genre. Memes cartes et meme cache que l'accueil.
 import { useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
