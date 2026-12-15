@@ -421,6 +421,7 @@ async def _build_home(user: dict) -> dict:
         "artistMixes": artist_mixes,
         "genreMixes": genre_mixes,
         "personal": perso,
+        "tags": ranked_genres[:80],  # carte des genres : sortis du brouillard
         "artists": artists,
         "releases": releases,
     }

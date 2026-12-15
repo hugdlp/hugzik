@@ -21,7 +21,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPEx
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import discover, explore, friends, home, mixes, sound
+from . import discover, explore, friends, genremap, home, mixes, sound
 from . import listenbrainz as lb
 from .db import migrate, pool
 
@@ -36,9 +36,11 @@ async def lifespan(_: FastAPI):
     await migrate()
     worker = asyncio.create_task(lb.mapping_worker())
     warm = asyncio.create_task(explore.warm())
+    gmap = asyncio.create_task(genremap.warm())
     yield
     worker.cancel()
     warm.cancel()
+    gmap.cancel()
     await pool.close()
 
 
@@ -400,6 +402,29 @@ async def genres(user: dict = Depends(current_user)) -> dict:
 async def genres_search(q: str, user: dict = Depends(current_user)) -> dict:
     """Genres par nom ou autre nom (« DnB », « J-Funk », « シティ・ポップ »...)."""
     return {"genres": await explore.genre_search(q[:80])}
+
+
+@api.get("/explore/map")
+async def genre_map(request: Request, v: str = "", user: dict = Depends(current_user)) -> Response:
+    """Carte des genres entiere (~2 200 points), compressee ; `v` = version deja gardee par l'app -> {same: true}."""
+    m = await genremap.served()
+    if v == m["version"]:
+        return JSONResponse({"same": True, "version": v})
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        return Response(m["gz"], media_type="application/json", headers={"content-encoding": "gzip"})
+    return Response(m["raw"], media_type="application/json")
+
+
+@api.get("/explore/map/me")
+async def genre_map_me(user: dict = Depends(current_user)) -> dict:
+    """Genres sortis du brouillard pour toi."""
+    return {"explored": await genremap.explored(user["id"])}
+
+
+@api.post("/explore/map/visit/{mbid}")
+async def genre_map_visit(mbid: str, user: dict = Depends(current_user)) -> dict:
+    await genremap.visit(user["id"], _mbid(mbid))
+    return {"ok": True}
 
 
 @api.get("/genres/{mbid}")

@@ -322,3 +322,48 @@ export type FriendsFeed = {
 };
 
 export const friendsFeed = () => call<FriendsFeed>('/friends/feed');
+
+// ---------- carte des genres (onglet Explorer) ----------
+
+export type MapContinent = { id: string; name: string; color: string; x: number; y: number; r: number; root: string };
+/** m mbid, n nom, c continent, t niveau de zoom (0 phare -> 3), s rayon, p parent, yr annee, cc pays */
+export type MapGenre = {
+  m: string;
+  n: string;
+  x: number;
+  y: number;
+  c: string;
+  t: number;
+  s: number;
+  p: string | null;
+  yr: number | null;
+  cc: string[];
+};
+export type GenreMap = {
+  version: string;
+  continents: MapContinent[];
+  genres: MapGenre[];
+  countries: Record<string, string>;
+};
+
+const MAP_KEY = 'hugzik.genreMap';
+
+/** La carte : la copie du telephone si le cerveau dit qu'elle n'a pas change, sinon la nouvelle (gardee). */
+export async function genreMap(): Promise<GenreMap> {
+  const saved = await AsyncStorage.getItem(MAP_KEY)
+    .then((s) => (s ? (JSON.parse(s) as GenreMap) : null))
+    .catch(() => null);
+  try {
+    const r = await call<GenreMap | { same: true }>(`/explore/map?v=${saved?.version ?? ''}`);
+    if ('same' in r) return saved as GenreMap;
+    void AsyncStorage.setItem(MAP_KEY, JSON.stringify(r)).catch(() => {});
+    return r;
+  } catch (e) {
+    if (saved) return saved; // hors ligne : la carte gardee
+    throw e;
+  }
+}
+
+export const mapExplored = async () => (await call<{ explored: string[] }>('/explore/map/me')).explored;
+export const visitGenre = (mbid: string) =>
+  call(`/explore/map/visit/${mbid}`, { method: 'POST' }).catch(() => undefined);

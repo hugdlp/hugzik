@@ -1,7 +1,7 @@
 // Page genre : description, genres voisins, canon / plus profond, filtres de digger (decennie, pepites), artistes.
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { ArtistBubble } from '@/components/cards';
@@ -11,7 +11,7 @@ import { Shelf } from '@/components/shelf';
 import { openRadio } from '@/components/discovery';
 import { Chip, EmptyState, HeroHeader, Loading, PlayButton, Screen, TopBar, useChromeInset } from '@/components/ui';
 import { Colors, Radius, Spacing, Type, tileColor } from '@/constants/theme';
-import { genrePage, type AlbumRef } from '@/lib/brain';
+import { genrePage, visitGenre, type AlbumRef } from '@/lib/brain';
 import { useLibrary } from '@/lib/library';
 import { openArtistByName } from '@/lib/navigation';
 
@@ -35,6 +35,11 @@ export default function GenreScreen() {
   const bottom = useChromeInset();
   const { user } = useLibrary();
   const g = q.data;
+  const qc = useQueryClient();
+  // genre ouvert : il sort du brouillard sur la carte
+  useEffect(() => {
+    if (mbid) void visitGenre(mbid).then(() => qc.invalidateQueries({ queryKey: ['brain', 'map-me'] }));
+  }, [mbid, qc]);
 
   const decades = useMemo(() => {
     const all = [...(g?.albums ?? []), ...(g?.deeper ?? [])].map((a) => a.year).filter((y): y is number => !!y);
